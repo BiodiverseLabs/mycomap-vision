@@ -1,4 +1,5 @@
 import io
+import time
 from collections import Counter
 
 import numpy as np
@@ -299,3 +300,59 @@ def test_a_record_shows_its_best_matching_openly_licensed_photo():
     assert pick_shown(scores, ["arr", "nc", "open", "arr"]) == 1
     assert pick_shown(scores, ["arr", None, "arr", "arr"]) is None
     assert pick_shown(scores, ["open", "open", "open", "open"]) == 3
+
+
+# --- warm model ---------------------------------------------------------------
+
+def warmable_app(conn, tmp_path, load, embed=True, **kw):
+    store = seed_two_species(conn, tmp_path)
+    root = tmp_path / "emb"
+    if embed:
+        todo = photos_to_embed(conn, "m1", "large", store.location, "local")
+        embed_photos(conn, store, Const("m1"), todo, root / "m1", log=lambda s: None)
+    conn.commit()
+    return create_app(tmp_path / "manifest.sqlite", root, backbone_loader=load,
+                      limits=open_limits(), web_dist=None, **kw)
+
+
+def counting_loader():
+    loaded = []
+
+    def load(name):
+        loaded.append(name)
+        return Const(name)
+    return load, loaded
+
+
+def test_warming_loads_the_default_model_so_the_first_identification_does_not(conn, tmp_path):
+    load, loaded = counting_loader()
+    app = warmable_app(conn, tmp_path, load, background=False)
+    assert loaded == []                 # without background, nothing loads at start
+    done = app.state.warm()
+    assert done["model"] == "m1/nearest" and loaded == ["m1"]
+    res = post_photos(TestClient(app), [247], "m1/nearest")
+    assert res.status_code == 200
+    assert res.json()["results"][0]["ranks"]["species"][0]["name"] == "A x"
+    assert loaded == ["m1"]             # the identification reused the warmed model
+    app.state.warm()                    # keeping it warm doesn't load it again
+    assert loaded == ["m1"]
+
+
+def test_warming_with_no_embedded_model_does_nothing(conn, tmp_path):
+    load, loaded = counting_loader()
+    app = warmable_app(conn, tmp_path, load, embed=False, background=False)
+    assert app.state.warm() is None and loaded == []
+
+
+def test_the_server_warms_the_default_model_at_start(conn, tmp_path, monkeypatch):
+    for name in ("MV_ORG_BASE_URL", "MV_ORG_VISION_KEY", "MV_LICENSE_REFRESH_HOURS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("MV_KEEP_WARM_MINUTES", "0")
+    load, loaded = counting_loader()
+    logged = []
+    warmable_app(conn, tmp_path, load, note=logged.append)
+    deadline = time.monotonic() + 10
+    while not any(m.startswith("[warm]") for m in logged) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert loaded == ["m1"]
+    assert any(m.startswith("[warm] m1/nearest ready in") for m in logged), logged

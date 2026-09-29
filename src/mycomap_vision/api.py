@@ -56,6 +56,13 @@ def _setting_number(name: str) -> float | None:
         return None
 
 
+def _log_failure(name: str, work: Callable[[], None], note=print) -> None:
+    try:
+        work()
+    except Exception as e:  # noqa: BLE001 - keep serving whatever went wrong
+        note(f"[{name}] {type(e).__name__}: {e}")
+
+
 def start_background(name: str, every_seconds: float, work: Callable[[], None],
                      note=print) -> threading.Thread:
     """Run `work` now and then every `every_seconds`, on a daemon thread. A failure
@@ -120,6 +127,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     """`background` starts, when their settings are present, the photographers'-answers
     sync (MV_ORG_BASE_URL + MV_ORG_VISION_KEY, every MV_PERMISSIONS_SYNC_SECONDS,
     default 300) and the licence refresh (MV_LICENSE_REFRESH_HOURS, off by default).
+    It also warms the default model at start and keeps it warm (see `warm`).
     `note` prints what they report."""
     app = FastAPI(title="MycoMap Vision", version="0.1")
     limits = limits or Limits.from_settings()
@@ -407,17 +415,47 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             if method not in evaluate.METHODS:
                 raise HTTPException(400, f"unknown method {method!r}")
             with gpu_lock:
-                ident = identifier(backbone, method, view)
-                if backbone not in backbones:
-                    backbones[backbone] = backbone_loader(backbone)
-                    models.release_memory()
-                results.append(ident.identify(backbones[backbone], images, context=context,
+                ident, model = ready_model(backbone, method, view)
+                results.append(ident.identify(model, images, context=context,
                                               photo_lookup=photo_lookup, may_show=may_show))
         return {"results": results, "context_used": used}
+
+    def ready_model(backbone: str, method: str, view: permissions.PermissionView):
+        """(reference set, loaded backbone), building or loading whichever isn't yet.
+        Call with gpu_lock held."""
+        ident = identifier(backbone, method, view)
+        if backbone not in backbones:
+            backbones[backbone] = backbone_loader(backbone)
+            models.release_memory()
+        return ident, backbones[backbone]
+
+    def warm() -> dict | None:
+        """Get the model the Identify page picks first (the first ready backbone with the
+        first method) ready, then run one blank photo through it, so a person's first
+        identification doesn't pay for loading the weights, building the reference set
+        and the first inference. Run again later, it is a cheap check plus one small
+        inference, which also keeps the model's memory from being paged out to swap
+        on the small box. Returns what it warmed and how long it took, or None."""
+        ready = ready_backbones()
+        if not ready:
+            return None
+        backbone, method = ready[0], next(iter(evaluate.METHODS))
+        start = time.monotonic()
+        view = permission_view()
+        with gpu_lock:
+            ident, model = ready_model(backbone, method, view)
+            ident.identify(model, [Image.new("RGB", (224, 224), (128, 110, 90))],
+                           photo_lookup=photo_lookup,
+                           may_show=lambda info: view.may_show(info.license_class,
+                                                               info.owner_user_id))
+        return {"model": f"{backbone}/{method}", "seconds": round(time.monotonic() - start, 1)}
+
+    app.state.warm = warm
 
     # Background: keep photographers' answers and photo licences current.
     if background:
         base_url, key = config.setting("MV_ORG_BASE_URL"), permissions.org_key()
+        first_sync = threading.Event()
         if base_url and key:
             every = _setting_number("MV_PERMISSIONS_SYNC_SECONDS") or 300
 
@@ -427,8 +465,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     permissions.sync(own, base_url, key)
                 finally:
                     own.close()
+                    first_sync.set()
             start_background("permissions", every, sync_permissions, note)
         else:
+            first_sync.set()
             note("[permissions] MV_ORG_BASE_URL / MV_ORG_VISION_KEY(_FILE) not set: all-rights-reserved "
                 "photos are not shown, and refusals on mycomap.org are not picked up.")
         hours = _setting_number("MV_LICENSE_REFRESH_HOURS")
@@ -444,6 +484,26 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 finally:
                     own.close()
             start_background("licences", 3600, refresh_licences, note)
+
+        # Warm the default model once the first permissions sync is in (the reference set
+        # depends on it), then every MV_KEEP_WARM_MINUTES (default 10; 0 = only at start).
+        keep_warm = _setting_number("MV_KEEP_WARM_MINUTES")
+        keep_warm = 10 if keep_warm is None else keep_warm
+        warmed_once = [False]
+
+        def warm_and_report():
+            if not warmed_once[0]:
+                first_sync.wait(120)
+            done = warm()
+            if done and (not warmed_once[0] or done["seconds"] > 10):
+                # At start always; later only when it was slow (paged out, or rebuilt).
+                note(f"[warm] {done['model']} ready in {done['seconds']} s")
+            warmed_once[0] = True
+        if keep_warm > 0:
+            start_background("warm", keep_warm * 60, warm_and_report, note)
+        else:
+            threading.Thread(target=lambda: _log_failure("warm", warm_and_report, note),
+                             name="warm", daemon=True).start()
 
     # The built frontend (web/dist), when present: files as-is, any other
     # non-API path gets index.html so client-side routes work on reload.

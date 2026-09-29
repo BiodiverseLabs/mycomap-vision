@@ -48,8 +48,9 @@ mv web/dist-next web/dist
 echo "==> restarting the server"
 sudo systemctl restart mycomap-vision
 
-# The model loads on the first identification, not at start, so health comes
-# up in a few seconds; verify.sh reporting 502s before that would be false alarms.
+# The model warms on a background thread after start ("[warm] ... ready in N s" in
+# the journal), so health comes up in a few seconds; verify.sh reporting 502s
+# before that would be false alarms.
 echo "==> waiting for the server"
 up=0
 for i in $(seq 1 60); do

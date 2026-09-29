@@ -238,16 +238,18 @@ def test_serve_says_when_answers_are_not_configured(conn, tmp_path, monkeypatch)
     monkeypatch.delenv("MV_ORG_BASE_URL", raising=False)
     monkeypatch.delenv("MV_ORG_VISION_KEY", raising=False)
     monkeypatch.delenv("MV_LICENSE_REFRESH_HOURS", raising=False)
+    monkeypatch.delenv("MV_KEEP_WARM_MINUTES", raising=False)
     started = []
     monkeypatch.setattr(api, "start_background", lambda name, *a, **k: started.append(name))
     logged = []
     api.create_app(tmp_path / "m.sqlite", web_dist=None, note=logged.append)
-    assert started == [] and any("not shown" in m for m in logged)
+    assert started == ["warm"] and any("not shown" in m for m in logged)
+    started.clear()
     monkeypatch.setenv("MV_ORG_BASE_URL", "https://org.example")
     monkeypatch.setenv("MV_ORG_VISION_KEY", KEY)
     monkeypatch.setenv("MV_LICENSE_REFRESH_HOURS", "24")
     api.create_app(tmp_path / "m.sqlite", web_dist=None, note=logged.append)
-    assert started == ["permissions", "licences"]
+    assert started == ["permissions", "licences", "warm"]
 
 
 # --- licence refresh ----------------------------------------------------------
