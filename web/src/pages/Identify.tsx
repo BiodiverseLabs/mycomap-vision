@@ -810,7 +810,8 @@ function ResultCard({ r, urls, photos }: { r: IdentifyResult; urls: string[]; ph
   const found = gate.withheld ? "look-alikes" : "specimens";
   const coverage = coverageSummary(r.likely);
   // Every rank's list is detail once there is an answer; without one (or for one photo) it is the answer.
-  const showRanks = !noRanks && (everyRank || photo != null || !answer);
+  // The open/closed state is kept while switching photos.
+  const showRanks = !noRanks && (everyRank || !answer);
   return (
     <Card className="overflow-hidden scroll-mt-20" data-result-card>
       <CardContent className="p-0">
@@ -823,26 +824,12 @@ function ResultCard({ r, urls, photos }: { r: IdentifyResult; urls: string[]; ph
             <PhotoSwitcher r={r} urls={urls} view={view} setView={setView} />
           )}
           {photo && <PhotoVerdict p={photo} />}
-          {!photo && !answer && hints.length > 0 && <Hints hints={hints} />}
-          {specimens.length > 0 && (
-            <div>
-              <h3 className="text-sm font-semibold text-[#4a3728] mb-2">
-                {photo
-                  ? `Closest DNA-verified ${found} to photo ${photo.photo + 1}`
-                  : `Closest DNA-verified ${found}`}
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {specimens.map((s) => (
-                  <SpecimenCard key={s.observation_id} s={s} urls={urls} showMatched={!photo} />
-                ))}
-              </div>
-            </div>
-          )}
-          {!noRanks && answer && photo == null && (
+          <div className="space-y-4">
+          {!noRanks && answer && (
             <button type="button" onClick={() => setEveryRank(!everyRank)} aria-expanded={everyRank}
                     className="flex w-full items-center justify-between rounded-md border border-[#A87146]/20 px-3 py-2 text-sm text-[#5c4a3a] hover:bg-[#faf9f7]"
                     data-testid="button-every-rank">
-              <span>Every rank, with its chances</span>
+              <span>Full breakdown{r.per_photo.length > 1 ? (photo ? `: photo ${photo.photo + 1} on its own` : `: all ${r.per_photo.length} photos`) : ""} · every rank, with its chances</span>
               <ChevronRight className={`h-4 w-4 transition-transform ${everyRank ? "rotate-90" : ""}`} aria-hidden />
             </button>
           )}
@@ -862,6 +849,22 @@ function ResultCard({ r, urls, photos }: { r: IdentifyResult; urls: string[]; ph
                       ? `${coverage} ${LIKELY_COPY.noReference}`
                       : publicNote(r.confidence_note)}
               </p>
+            </div>
+          )}
+          </div>
+          {!photo && !answer && hints.length > 0 && <Hints hints={hints} />}
+          {specimens.length > 0 && (
+            <div>
+              <h3 className="text-sm font-semibold text-[#4a3728] mb-2">
+                {photo
+                  ? `Closest DNA-verified ${found} to photo ${photo.photo + 1}`
+                  : `Closest DNA-verified ${found}`}
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {specimens.map((s) => (
+                  <SpecimenCard key={s.observation_id} s={s} urls={urls} showMatched={!photo} />
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -1035,7 +1038,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
             ))}
           </ul>
           {a.inPlay.more > 0 && (
-            <p className="mt-2 text-xs text-muted-foreground">and {a.inPlay.more} more under "Every rank"</p>
+            <p className="mt-2 text-xs text-muted-foreground">and {a.inPlay.more} more in the full breakdown</p>
           )}
         </div>
       )}
