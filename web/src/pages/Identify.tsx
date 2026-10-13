@@ -1188,16 +1188,21 @@ function PhotoVerdict({ p }: { p: PhotoResult }) {
 
 /** A rank's likely list first: every name worth considering with its calibrated chance,
  *  and how often such a list held the right name in testing. */
-function LikelyBlock({ rank, set, candidates }: { rank: Rank; set: LikelySet; candidates: Candidate[] }) {
+/** One rank in the full breakdown: the names worth considering, each with its bar (the top one
+ *  strongest), then the rest in one line. `fitted`: the list is the model's likely set (its
+ *  coverage was measured); otherwise the names at 5% or more. Names under 1% are left out. */
+function LikelyBlock({ rank, set, candidates, fitted = true }: {
+  rank: Rank; set: LikelySet; candidates: Candidate[]; fitted?: boolean;
+}) {
   const italic = rank !== "family";
   const listed = new Set(set.names.map((n) => n.name));
-  const others = candidates.filter((c) => !listed.has(c.name)).slice(0, 3);
+  const others = candidates.filter((c) => !listed.has(c.name) && (c.confidence ?? 0) >= 0.01).slice(0, 3);
   const plural = set.names.length > 1;
   return (
     <div data-testid={`likely-${rank}`}>
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-xs uppercase tracking-wider text-muted-foreground">
-          {RANK_LABEL[rank]}{plural ? ": likely names" : ""}
+          {RANK_LABEL[rank]}{plural ? (fitted ? ": likely names" : ": most likely") : ""}
         </span>
         <span className="text-xs text-muted-foreground">calibrated chance</span>
       </div>
@@ -1206,8 +1211,8 @@ function LikelyBlock({ rank, set, candidates }: { rank: Rank; set: LikelySet; ca
           <div key={n.name}>
             <div className="flex items-baseline justify-between gap-3">
               <NameLink rank={rank} name={n.name}
-                className={`${i === 0 ? "text-base font-semibold" : "text-sm font-medium"} text-[#4a3728] ${italic ? "sci" : ""}`} />
-              <span className={`${i === 0 ? "text-base" : "text-sm"} font-semibold text-[#4f7a43] tabular-nums`}>
+                className={`${i === 0 ? "text-lg font-semibold" : "text-base font-medium"} text-[#4a3728] ${italic ? "sci" : ""}`} />
+              <span className={`${i === 0 ? "text-lg" : "text-sm"} font-semibold text-myco-green tabular-nums`}>
                 {pct(n.confidence)}
               </span>
             </div>
@@ -1224,7 +1229,7 @@ function LikelyBlock({ rank, set, candidates }: { rank: Rank; set: LikelySet; ca
           {others.map((c, i) => (
             <span key={c.name}>
               {i > 0 && ", "}
-              <span className={italic ? "sci" : ""}>{c.name}</span> {pct(c.confidence)}
+              <span className={italic ? "sci" : ""}>{c.name}</span> {pct(c.confidence ?? 0)}
             </span>
           ))}
         </p>
@@ -1233,6 +1238,9 @@ function LikelyBlock({ rank, set, candidates }: { rank: Rank; set: LikelySet; ca
   );
 }
 
+/** A rank without a fitted likely set (one photo on its own, or a model not yet calibrated):
+ *  the same look as LikelyBlock, listing the top name and any others at 5% or more. With the
+ *  chance withheld (the gate isn't sure it's a fungus), names only. */
 function RankBlock({ rank, candidates, withheld }: {
   rank: Rank;
   candidates: Candidate[];
@@ -1242,6 +1250,12 @@ function RankBlock({ rank, candidates, withheld }: {
   const [top, ...rest] = candidates;
   if (!top) return null;
   const italic = rank !== "family";
+  if (!withheld && top.confidence != null) {
+    const names = [top, ...rest.filter((c) => (c.confidence ?? 0) >= 0.05)].slice(0, 3)
+      .map((c) => ({ ...c, confidence: c.confidence ?? 0 }));
+    return <LikelyBlock rank={rank} candidates={candidates} fitted={false}
+                        set={{ coverage: 0, checked_coverage: null, capped: false, names }} />;
+  }
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3">
@@ -1251,29 +1265,14 @@ function RankBlock({ rank, candidates, withheld }: {
         </span>
       </div>
       <div className="flex items-baseline justify-between gap-3">
-        <NameLink rank={rank} name={top.name} className={`text-base font-semibold text-[#4a3728] ${italic ? "sci" : ""}`} />
-        {withheld || top.confidence == null ? (
-          <span className="text-xs text-muted-foreground">closest look-alike</span>
-        ) : (
-          <span className="text-base font-semibold text-[#4f7a43] tabular-nums">{pct(top.confidence)}</span>
-        )}
+        <NameLink rank={rank} name={top.name} className={`text-lg font-semibold text-[#4a3728] ${italic ? "sci" : ""}`} />
+        <span className="text-xs text-muted-foreground">closest look-alike</span>
       </div>
-      {!withheld && top.confidence != null && <Bar value={top.confidence} strong />}
       {rank === "species" && <ConfusedLine c={top} />}
       <div className="mt-2 space-y-1">
-        {rest.filter((c) => withheld || c.confidence == null || c.confidence >= 0.01).slice(0, 3).map((c) => (
-          <div key={c.name}>
-            {withheld || c.confidence == null ? (
-              <div className="text-sm">
-                <NameLink rank={rank} name={c.name} className={`truncate text-[#5c4a3a] ${italic ? "sci" : ""}`} />
-              </div>
-            ) : (
-              <div className="grid grid-cols-[1fr_72px_40px] items-center gap-2 text-sm">
-                <NameLink rank={rank} name={c.name} className={`truncate text-[#5c4a3a] ${italic ? "sci" : ""}`} />
-                <Bar value={c.confidence} />
-                <span className="text-right text-xs text-muted-foreground tabular-nums">{pct(c.confidence)}</span>
-              </div>
-            )}
+        {rest.slice(0, 3).map((c) => (
+          <div key={c.name} className="text-sm">
+            <NameLink rank={rank} name={c.name} className={`truncate text-[#5c4a3a] ${italic ? "sci" : ""}`} />
             {rank === "species" && <ConfusedLine c={c} />}
           </div>
         ))}
@@ -1297,9 +1296,9 @@ function NameLink({ rank, name, className }: { rank: Rank; name: string; classNa
 
 function Bar({ value, strong }: { value: number; strong?: boolean }) {
   return (
-    <div className={`w-full overflow-hidden rounded-full bg-[#ece8e1] ${strong ? "h-1.5 mt-1" : "h-1"}`}>
+    <div className={`w-full overflow-hidden rounded-full bg-muted ${strong ? "h-2 mt-1" : "h-1.5"}`}>
       <div
-        className={`h-full rounded-full ${strong ? "bg-[#8aa67c]" : "bg-[#b9c9ae]"}`}
+        className={`h-full rounded-full ${strong ? "bg-myco-green" : "bg-myco-green/60"}`}
         style={{ width: `${Math.max(2, Math.round(value * 100))}%` }}
       />
     </div>
