@@ -830,7 +830,12 @@ export const api = {
 };
 
 /** A run's own link (runs.py), given with each answer on the site when run links are on. */
-export interface RunRef { id: string; url: string }
+export interface RunRef {
+  id: string;
+  url: string;
+  /** UTC, ISO 8601: when the run goes (12 months on); null when kept until deleted. */
+  expires_at?: string | null;
+}
 
 /** A run as its link shows it (GET /api/runs/<id>): the answer as it was given, to anyone
  *  with the link. `mine`: the viewer ran it (their own part is then in `results`). */
@@ -845,6 +850,10 @@ export interface RunView {
   release: string | null;
   /** Photo copies kept (an upload); 0 for an observation, whose photos stay at its source. */
   photos: number;
+  /** Photo copies removed to keep under the photo cap (the answer stays). */
+  photos_removed?: number;
+  /** UTC, ISO 8601: when the run goes; null when kept until deleted. */
+  expires_at?: string | null;
   mine: boolean;
   can_delete: boolean;
 }

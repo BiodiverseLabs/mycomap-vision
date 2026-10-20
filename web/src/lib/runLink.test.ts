@@ -28,9 +28,17 @@ test("an upload's run shows its own copies; an observation's shows the source's 
                    ["https://x/1.jpg", ""]);
 });
 
-test("the page says plainly that an upload's photos are kept, and never an expiry", () => {
-  assert.match(keptLine("photos"), /keeps it, with smaller copies of your photos/);
-  assert.match(keptLine("photos"), /until you delete it/);
-  assert.match(keptLine("observation"), /Only people you give the link to/);
-  for (const k of ["photos", "observation"] as const) assert.doesNotMatch(keptLine(k), /months|expire|until \d/);
+test("the page says plainly that an upload's photos are kept, and until when", () => {
+  const day = (iso: string) => iso.slice(0, 10);
+  const line = keptLine("photos", "2027-10-20T22:38:48Z", day);
+  assert.match(line, /keeps it, with smaller copies of your photos/);
+  assert.match(line, /until 2027-10-20, or until you delete it/);
+  assert.match(keptLine("observation", "2027-10-20T22:38:48Z", day), /kept until 2027-10-20/);
+  // Kept until deleted (MV_RUN_DAYS=0): no date is promised.
+  assert.match(keptLine("photos", null), /until you delete it\./);
+  assert.doesNotMatch(keptLine("photos", null), /\d{4}/);
+});
+
+test("a run whose photo copies were removed for space shows placeholders, not broken images", () => {
+  assert.deepEqual(runPhotos({ id: ID, kind: "photos", photos: 0, photos_removed: 2 }), ["", ""]);
 });

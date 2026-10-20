@@ -279,7 +279,7 @@ export function IdentifyPage() {
               </div>
               {shownRun && (
                 <p className="w-full text-xs text-muted-foreground" data-testid="text-run-link">
-                  {keptLine(viaLink ? "observation" : "photos")}{" "}
+                  {keptLine(viaLink ? "observation" : "photos", shownRun.expires_at ?? null)}{" "}
                   {!viaLink && (
                     <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-destructive"
                             onClick={deleteRun} data-testid="button-delete-run">

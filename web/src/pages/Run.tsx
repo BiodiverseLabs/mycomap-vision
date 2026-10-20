@@ -8,7 +8,7 @@ import { api, ApiError, runApi, signInUrl, type ContextUsed, type RunView } from
 import { localWhen } from "@/lib/keptRun";
 import { sourceName } from "@/lib/observationLink";
 import { publicModelName } from "@/lib/publicNames";
-import { runPhotos } from "@/lib/runLink";
+import { keptUntil, runPhotos } from "@/lib/runLink";
 import { OthersRun, ResultCard, WhatNext } from "@/pages/Identify";
 
 /** A run's own link, /r/<id>: the answer as it was given, read-only, to anyone with the
@@ -104,7 +104,8 @@ function RunFacts({ r }: { r: RunView }) {
           <p className="font-medium text-[#4a3728]">{urls.length} photo{urls.length === 1 ? "" : "s"} of one find</p>
         )}
         <div className="grid grid-cols-3 gap-2" data-testid="run-photos">
-          {urls.map((u, i) => <RunPhoto key={i} url={u} n={i + 1} source={o ? sourceName(o.source) : null} />)}
+          {urls.map((u, i) => <RunPhoto key={i} url={u} n={i + 1} source={o ? sourceName(o.source) : null}
+                                        removed={!o && !!r.photos_removed} />)}
         </div>
         <ul className="space-y-1 text-xs text-muted-foreground" data-testid="run-facts">
           <li className="flex items-center gap-1.5">
@@ -114,6 +115,11 @@ function RunFacts({ r }: { r: RunView }) {
             <Microscope className="h-3.5 w-3.5" aria-hidden />
             {model ? publicModelName(model.backbone) : "MycoMap Vision"}{r.release ? `, release ${r.release}` : ""}
           </li>
+          {r.expires_at && (
+            <li className="flex items-center gap-1.5" data-testid="run-kept-until">
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden /> Kept until {keptUntil(r.expires_at)}
+            </li>
+          )}
         </ul>
       </CardContent>
     </Card>
@@ -123,7 +129,8 @@ function RunFacts({ r }: { r: RunView }) {
 /** One photo. An observation's photo is shown from its source, as the Identify page shows it;
  *  one that isn't Creative Commons, or was deleted or made private there since, is a
  *  numbered placeholder saying so. */
-function RunPhoto({ url, n, source }: { url: string; n: number; source: string | null }) {
+function RunPhoto({ url, n, source, removed }: { url: string; n: number; source: string | null;
+                                                 removed: boolean }) {
   const [gone, setGone] = useState(false);
   if (!url || gone) {
     return (
@@ -131,7 +138,8 @@ function RunPhoto({ url, n, source }: { url: string; n: number; source: string |
            data-testid="run-photo-missing">
         <ImageOff className="h-4 w-4" aria-hidden />
         Photo {n}
-        <span>{!url ? "not Creative Commons" : source ? `no longer at ${source}` : "not available"}</span>
+        <span>{removed ? "removed to save space" : !url ? "not Creative Commons"
+          : source ? `no longer at ${source}` : "not available"}</span>
       </div>
     );
   }

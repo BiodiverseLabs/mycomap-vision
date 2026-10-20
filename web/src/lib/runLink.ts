@@ -23,18 +23,30 @@ export const runPhotoUrl = (id: string, n: number) => `/api/runs/${id}/photos/${
  *  its photos and fields, rather than reopening as a link. */
 export const liveRuns = new Set<string>();
 
-/** The line under Copy link: what is kept, and who can open it. No expiry (Steve). */
-export function keptLine(kind: "photos" | "observation"): string {
+/** The day a run is kept until, in the reader's own words ("20 Oct 2027"). */
+export const keptUntil = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+
+/** The line under Copy link: what is kept, until when, and who can open it (Steve,
+ *  2026-10-20: 12 months; `expiresAt` null keeps it until deleted). */
+export function keptLine(kind: "photos" | "observation", expiresAt: string | null = null,
+                         day: (iso: string) => string = keptUntil): string {
+  const until = expiresAt ? `until ${day(expiresAt)}, or until you delete it` : "until you delete it";
   return kind === "photos"
     ? "This result has its own link. Vision keeps it, with smaller copies of your photos (no camera "
-      + "details or exact place), until you delete it. Only people you give the link to can open it."
-    : "This result has its own link. Only people you give the link to can open it.";
+      + `details or exact place), ${until}. Only people you give the link to can open it.`
+    : `This result has its own link, kept ${until}. Only people you give the link to can open it.`;
 }
 
 /** One address per photo the answer scored, in its order: a photos run's own copies, or an
- *  observation's photos at its source ("" where the source's photo may not be shown here). */
+ *  observation's photos at its source ("" where the source's photo may not be shown here, or
+ *  the copy was removed to keep under the photo cap). */
 export function runPhotos(run: { id: string; kind: "photos" | "observation"; photos: number;
+                                 photos_removed?: number;
                                  observation?: { photos_shown: (string | null)[] } | null }): string[] {
-  if (run.kind === "photos") return Array.from({ length: run.photos }, (_, n) => runPhotoUrl(run.id, n));
+  if (run.kind === "photos") {
+    if (run.photos_removed) return Array.from({ length: run.photos_removed }, () => "");
+    return Array.from({ length: run.photos }, (_, n) => runPhotoUrl(run.id, n));
+  }
   return (run.observation?.photos_shown ?? []).map((u) => u ?? "");
 }
