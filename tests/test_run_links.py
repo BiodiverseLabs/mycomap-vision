@@ -39,7 +39,7 @@ def site(conn, tmp_path, admins=("admin-1",), links=True, by_observation=False, 
     conn.commit()
     bucket = runs.DirObjects(tmp_path / "bucket")
     run_store = runs.RunStore(bucket, write=lambda job: job(), note=lambda s: None,
-                              index=runs.OwnerIndex(tmp_path / "site-runs.sqlite"))
+                              index=runs.RunIndex(tmp_path / "site-runs.sqlite"))
     signin = SigninConfig(mode="all", origin=HERE, issuer=ISSUER, public_key=PUBLIC_KEY,
                           secret=SECRET)
     extra = dict(api_v1=True, server_key=SERVER_KEY, by_observation=True,
@@ -451,3 +451,112 @@ def test_a_folder_store_never_writes_outside_its_folder(tmp_path):
     objects = runs.DirObjects(tmp_path / "bucket")
     with pytest.raises(ValueError):
         objects.put("../escape.txt", b"x", "text/plain")
+
+
+# --- 12 months, and a 20 GB cap on photo copies (Steve, 2026-10-20) ------------------------
+
+DAY = 86400.0
+
+
+class Clock:
+    def __init__(self, t=1_800_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def store_with(tmp_path, **kw):
+    clock = Clock()
+    store = runs.RunStore(runs.DirObjects(tmp_path / "bucket"), write=lambda job: job(),
+                          clock=clock, note=lambda s: None, index=runs.RunIndex(None), **kw)
+    return store, clock, tmp_path / "bucket" / runs.PREFIX
+
+
+def keep_upload(store, owner="user-1", photos=1):
+    return store.keep(runs.run_record("photos", {"id": owner, "name": "N"}, [], {},
+                                      "2027-01-15T00:00:00Z", None),
+                      [jpeg_with_gps((800, 600)) for _ in range(photos)])
+
+
+def test_a_run_says_until_when_it_is_kept_twelve_months_from_when_it_was_run(conn, tmp_path):
+    app, store, _ = site(conn, tmp_path)
+    res = identify(person(app, "user-1")).json()["run"]
+    shown = visitor(app).get(f"/api/runs/{res['id']}").json()
+    kept = store.get(res["id"])
+    assert shown["expires_at"] == res["expires_at"] == runs.iso_utc(kept["created"] + 365 * DAY)
+
+
+def test_after_twelve_months_a_run_and_its_photos_are_gone(tmp_path):
+    store, clock, bucket = store_with(tmp_path)
+    rid = keep_upload(store)
+    clock.t += 364 * DAY
+    assert store.get(rid) is not None
+    clock.t += 2 * DAY
+    assert store.get(rid) is None                     # past its year: gone when asked for
+    assert not (bucket / rid).exists()
+    assert store.index.count() == 0 and store.index.runs_of("user-1") == []
+
+
+def test_the_daily_sweep_deletes_runs_past_their_year_found_without_listing_the_bucket(tmp_path):
+    store, clock, bucket = store_with(tmp_path)
+    old = keep_upload(store)
+    clock.t += 200 * DAY
+    young = keep_upload(store, owner="user-2")
+    clock.t += 200 * DAY                              # old: 400 days; young: 200
+    assert store.sweep() == 1
+    assert not (bucket / old).exists() and (bucket / young).is_dir()
+    assert store.index.runs_of("user-1") == []
+    assert [r["run_id"] for r in store.index.runs_of("user-2")] == [young]
+
+
+def test_with_no_keep_set_runs_stay_until_deleted(tmp_path):
+    store, clock, bucket = store_with(tmp_path, keep_days=0)
+    rid = keep_upload(store)
+    assert store.get(rid)["expires_at"] is None
+    clock.t += 3650 * DAY
+    assert store.sweep() == 0 and store.get(rid) is not None
+
+
+def test_over_the_photo_cap_the_oldest_runs_lose_their_photos_first_and_keep_answers(tmp_path):
+    store, clock, bucket = store_with(tmp_path)
+    first = keep_upload(store, photos=2)
+    size = sum(p.stat().st_size for p in (bucket / first).glob("*.jpg"))
+    store.max_photo_bytes = int(size * 2.5)           # room for two runs' photos, not three
+    clock.t += 1
+    second = keep_upload(store, photos=2)
+    clock.t += 1
+    third = keep_upload(store, photos=2)
+    assert not list((bucket / first).glob("*.jpg"))   # the oldest lost its photos
+    assert store.get(first)["photos"] == 0 and store.get(first)["photos_removed"] == 2
+    assert store.get(first)["kind"] == "photos"       # its answer stays
+    for rid in (second, third):
+        assert len(list((bucket / rid).glob("*.jpg"))) == 2
+    assert store.index.photo_bytes() <= store.max_photo_bytes
+
+
+def test_a_run_whose_photos_were_removed_says_so_and_serves_none(conn, tmp_path):
+    app, store, _ = site(conn, tmp_path)
+    rid = identify(person(app, "user-1")).json()["run"]["id"]
+    store.max_photo_bytes = 1
+    store.trim()
+    shown = visitor(app).get(f"/api/runs/{rid}").json()
+    assert shown["photos"] == 0 and shown["photos_removed"] == 1
+    assert visitor(app).get(f"/api/runs/{rid}/photos/0.jpg").status_code == 404
+
+
+def test_the_box_reports_its_runs_to_the_server_key_only(conn, tmp_path):
+    app, store, _ = site(conn, tmp_path, by_observation=True)
+    identify(person(app, "user-1"))
+    full = visitor(app).get("/api/health", headers={"Authorization": f"Bearer {SERVER_KEY}"})
+    report = full.json()["run_links"]
+    assert report["runs"] == 1 and report["photo_bytes"] > 0
+    assert report["photo_cap_bytes"] == 20 * 2**30 and report["keep_days"] == 365
+    assert "run_links" not in visitor(app).get("/api/health").json()
+
+
+def test_mv_run_days_and_the_photo_cap_are_read_from_settings(tmp_path):
+    store = runs.from_setting(str(tmp_path / "runs"), tmp_path, keep_days="30", max_gb="0.5")
+    assert store.keep_days == 30 and store.max_photo_bytes == 2**29
+    default = runs.from_setting(str(tmp_path / "runs2"), tmp_path / "s2")
+    assert default.keep_days == 365 and default.max_photo_bytes == 20 * 2**30

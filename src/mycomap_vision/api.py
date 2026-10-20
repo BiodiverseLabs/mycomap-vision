@@ -592,14 +592,19 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             / "observation-answers.sqlite")
     app.state.answer_cache = answer_cache
     # Every site run under its own link (runs.py): the bucket's site-runs/ on the box, a
-    # folder on a laptop, none unless MV_RUN_LINKS says so. Its owner index sits beside the
-    # observation answers.
+    # folder on a laptop, none unless MV_RUN_LINKS says so. Its index sits beside the
+    # observation answers. Kept 12 months (MV_RUN_DAYS), photo copies under 20 GB
+    # (MV_RUN_PHOTOS_MAX_GB); the box sweeps out what is due once a day.
     if run_store is None:
         run_store = run_links.from_setting(
             config.setting("MV_RUN_LINKS"),
             (config.RELEASE_ROOT / "state" if config.RELEASE_ROOT
-             else Path(manifest_path or config.MANIFEST_PATH).parent), note=note)
+             else Path(manifest_path or config.MANIFEST_PATH).parent), note=note,
+            keep_days=config.setting("MV_RUN_DAYS"),
+            max_gb=config.setting("MV_RUN_PHOTOS_MAX_GB"))
     app.state.run_store = run_store
+    if run_store is not None and background:
+        start_background("run links", 86400, run_store.sweep, note)
     run_secret = run_secret or signin.secret or secrets.token_bytes(32)
 
     def q(sql: str, params: tuple = ()):
@@ -776,8 +781,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         given = request.headers.get("authorization", "")
         if org_secret and secrets.compare_digest(given.encode(),
                                                  f"Bearer {org_secret}".encode()):
-            # Never in the public answer: how often uploads are reference photos.
-            return {**full, "upload_matches": upload_meter.summary()}
+            # Never in the public answer: how often uploads are reference photos, and how
+            # many runs are kept and how much room their photos take (runs.py).
+            return {**full, "upload_matches": upload_meter.summary(),
+                    "run_links": run_store.summary() if run_store is not None else None}
         served, ready = served_backbones()
         known = {*limits.allowed_backbones, *ready, *(full["nightly"].get("layer") or {}),
                  *full["embed"], *(m.split("/", 1)[0] for m in warm.models),
@@ -1190,7 +1197,11 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             answered_at or answercache.iso_utc(time.time()), model_card().get("version"),
             observation)
         rid = run_store.keep(record, bodies or [], rid=rid)
-        return {"id": rid, "url": f"/r/{rid}"}
+        return run_ref(rid, run_store.get(rid))
+
+    def run_ref(rid: str, run: dict | None) -> dict:
+        """The link as an answer carries it, and until when the run is kept."""
+        return {"id": rid, "url": f"/r/{rid}", "expires_at": (run or {}).get("expires_at")}
 
     def observation_run(who: dict | None, keys: list, held: list, wanted: list, view,
                         timer: "apiv1.Timer", about: dict) -> dict | None:
@@ -1206,9 +1217,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             # still a new answer, with its own link.
             rid = run_links.observation_run_id(run_secret, "|".join(keys),
                                                repr(float(held[0].answered_at)))
-            if run_store.get(rid) is not None:
+            existing = run_store.get(rid)
+            if existing is not None:
                 run_store.opened_by(run_owner(who), rid, "observation")
-                return {"id": rid, "url": f"/r/{rid}"}
+                return run_ref(rid, existing)
             parts = [run_part(site_index(backbone, method, view, timer), h.payload["result"],
                               h.payload.get("spare") or [], h.payload.get("vectors"),
                               h.payload.get("hidden"))
@@ -1301,7 +1313,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 "context_used": run.get("context_used"),
                 "observation": run_links.public_observation(run.get("observation")),
                 "answered_at": run.get("answered_at"), "release": run.get("release"),
-                "photos": int(run.get("photos") or 0), "mine": mine,
+                "photos": int(run.get("photos") or 0),
+                "photos_removed": int(run.get("photos_removed") or 0),
+                "expires_at": run.get("expires_at"), "mine": mine,
                 "can_delete": mine or bool(who and is_admin(str(who.get("sub"))))}
         return JSONResponse(body, headers=NOT_INDEXED)
 
