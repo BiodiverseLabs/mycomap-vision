@@ -522,6 +522,8 @@ class Identifier:
             "confidence_note": self.confidence_note(),
             "prior": {"applied": False, "method": self.method},
             "photo_only_top": {},
+            # Not a fungus: the gate's own message says what to photograph instead.
+            "photo_request": None,
         }
 
     def identify_vectors_ungated(self, query: np.ndarray, top_k: int = 5,

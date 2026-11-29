@@ -265,7 +265,7 @@ def test_the_served_prior_builds_no_season_table(tmp_path):
 
 def test_names_in_the_likely_set_and_each_photos_answer_carry_the_cue_too(conn, tmp_path):
     _, place, query = identifiers(conn, tmp_path)
-    place._likely = lambda scores: {"species": {"names": [{"name": "A x", "confidence": 0.9}]}}
+    place._likely = lambda scores, *n_photos: {"species": {"names": [{"name": "A x", "confidence": 0.9}]}}
     r = place.identify_vectors(query, context=Context(*EAST, "2026-10-01"))
     [named] = r["likely"]["species"]["names"]
     assert named["place"] is not None and set(named["place"]) == {
