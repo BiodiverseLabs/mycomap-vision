@@ -951,6 +951,39 @@ def _cell(rows: list[dict], decided, rank: str) -> dict:
             "right": k, "precision": _rate(k, len(mine)), "ci95": list(ci) if ci else None}
 
 
+# How many photos the record answered from (Steve, 2026-11-29: "keep measuring" the one-photo
+# rule against hundreds of records instead of 50).
+PHOTO_BANDS = ((1, 1, "1"), (2, 2, "2"), (3, 3, "3"), (4, 10**6, "4+"))
+HIGH_AT = 0.90               # the one-photo line: a species at this or more stands on one photo
+
+
+def by_photos(rows: list[dict]) -> dict:
+    """Per photo-count band, from the frozen answers alone: the records, species and genus
+    right first, the mean top species chance, how often "sure" (SURE_TOP, next below
+    SURE_NEXT) and a top species at HIGH_AT or more were called and right. Aggregates only."""
+    out = {}
+    for lo, hi, label in PHOTO_BANDS:
+        mine = [r for r in rows if r.get("photos") is not None and lo <= int(r["photos"]) <= hi]
+        sp = _labelled(mine, "species")
+        tops = [_tops(r, "species") for r in sp]
+        sure = [r for r, (t, n) in zip(sp, tops) if t is not None and t >= SURE_TOP
+                and (n is None or n < SURE_NEXT)]
+        high = [r for r, (t, _) in zip(sp, tops) if t is not None and t >= HIGH_AT]
+        out[label] = {
+            "records": len(mine),
+            "species": _rank(mine, "species"),
+            "genus": _rank(mine, "genus"),
+            "mean_top_confidence": _rate(round(sum(t or 0.0 for t, _ in tops) * 10000), len(tops) * 10000)
+            if tops else None,
+            "sure": {"decided": len(sure), "right": sum(r[POS["species"]] == 0 for r in sure),
+                     "precision": _rate(sum(r[POS["species"]] == 0 for r in sure), len(sure))},
+            "at_or_above_high": {"at": HIGH_AT, "decided": len(high),
+                                 "right": sum(r[POS["species"]] == 0 for r in high),
+                                 "precision": _rate(sum(r[POS["species"]] == 0 for r in high), len(high))},
+        }
+    return out
+
+
 def decisions(rows: list[dict]) -> dict:
     """How often a rule calls the top name, and how often it is then right (Steve,
     2026-11-29), from the frozen answers alone:
@@ -1067,6 +1100,7 @@ def report(store: sqlite3.Connection, model: Declared, held: frozenset, lock=Non
             "rolling_7_days": {"through": span[-1], **days[-1]["rolling_7_days"]},
             "top_k": {"k": list(KS), **{rank: _top_k(rows, rank) for rank in RANKS}},
             "decisions": decisions(rows),
+            "by_photos": by_photos(rows),
             "species_by_depth": _by_depth(rows)}
 
 
@@ -1136,7 +1170,8 @@ def _summary(rows: list[dict]) -> dict:
     scored = [r for r in rows if r["outcome"] == SCORED]
     return {"records": len(scored), **_three(scored),
             "top_k": {"k": list(KS), **{rank: _top_k(scored, rank) for rank in RANKS}},
-            "decisions": decisions(scored)}
+            "decisions": decisions(scored),
+            "by_photos": by_photos(scored)}
 
 
 # What .org would need to send for the open counts (rulings 900b62b 6, 115ef57): records

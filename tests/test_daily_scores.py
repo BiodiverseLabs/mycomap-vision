@@ -1342,3 +1342,30 @@ def test_each_named_candidates_reference_records_are_kept_beside_the_ledger_inse
         store.execute("delete from cut_answer_refs")
     # A store made before this change takes the new table and keeps its ledger as it is.
     assert ds.ensure_schema(store) is None
+
+
+def test_the_report_breaks_the_answers_down_by_how_many_photos_answered(conn, store):
+    add(conn, [{"n": str(k), "name": "A x", "day": "2026-11-23", "route": MANUAL} for k in range(91, 96)])
+
+    def one(species, photos):
+        got = answer_with(species, [("A", 0.95), ("B", 0.03)])
+        got["photos"] = photos
+        return got
+    answers = {
+        "91": one([("A x", 0.95), ("B y", 0.02)], 1),        # one photo, 95%: right
+        "92": one([("B y", 0.85), ("A x", 0.04)], 1),        # one photo, sure and wrong
+        "93": one([("A x", 0.40), ("B y", 0.30)], 1),        # one photo, nothing called
+        "94": one([("A x", 0.70), ("B y", 0.10)], 3),        # three photos, sure and right
+        "95": one([("A x", 0.60), ("B y", 0.10)], 6),        # six photos: the 4+ band
+    }
+    ds.score_pending(store, conn, [V2], lambda m, recs: answers, frozenset())
+    got = ds.report(store, V2, frozenset())["by_photos"]
+    assert set(got) == {"1", "2", "3", "4+"}
+    b1 = got["1"]
+    assert b1["records"] == 3 and b1["species"]["right"] == 2 and b1["species"]["n"] == 3
+    assert (b1["sure"]["decided"], b1["sure"]["right"]) == (2, 1)
+    assert (b1["at_or_above_high"]["decided"], b1["at_or_above_high"]["right"]) == (1, 1)
+    assert b1["mean_top_confidence"] == round((0.95 + 0.85 + 0.40) / 3, 4)
+    assert got["2"]["records"] == 0 and got["2"]["mean_top_confidence"] is None
+    assert got["3"]["records"] == 1 and got["4+"]["records"] == 1
+    assert ds._summary(rows(store))["by_photos"] == got
