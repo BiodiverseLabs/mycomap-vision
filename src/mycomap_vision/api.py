@@ -3025,7 +3025,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     key=id(ident), photos=0, embed=lambda vecs=vecs: vecs,
                     search=ident.nearest.photo_sims, finish=finish, interactive=False,
                     timer=apiv1.Timer()))
+                # Each named candidate's reference records (cut_answer_refs), from the answer.
+                refs = {rank: {c["name"]: c.get("reference_records")
+                               for c in (result.get("ranks") or {}).get(rank) or []
+                               if isinstance(c, dict) and c.get("name")}
+                        for rank in ("species", "genus", "family")}
                 got[key] = {"lists": deep[0] if deep else (result.get("ranks") or {}),
+                            "refs": refs,
                             "photos": len(photos), "place_used": placeprior.has_place(ctx),
                             "date_used": placeprior.has_date(ctx), "release": release,
                             "reference_state": state,
