@@ -3825,6 +3825,22 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     raise apiv1.V1Error(503, "not_served", "the default model is not offered "
                                         "through API v1 here (MV_API_V1_BACKBONES)")
                 return named, default_method()
+            # A public id ("v1", "v2": apiv1.public_model_id), never a backbone id in the
+            # docs (Steve, 2026-11-29). One the site offers but API v1 doesn't is refused
+            # like a backbone id would be, without naming anything.
+            wanted = spec.strip().lower()
+            by_id = {apiv1.public_model_id(b): b for b in sorted(limits.allowed_backbones)}
+            by_id.pop(None, None)
+            if wanted in by_id:
+                backbone = by_id[wanted]
+                if backbone not in offered:
+                    raise apiv1.V1Error(400, "model_not_offered", "that model is not offered "
+                                        "through API v1 here; leave model out for the "
+                                        "default (GET /api/v1/models)")
+                if backbone not in ready or not served_ready(default_method()):
+                    raise apiv1.V1Error(503, "updating", "that model is not ready yet",
+                                        retry_after=30)
+                return backbone, default_method()
             backbone, _, method = spec.strip().partition("/")
             method = method or default_method()
             if backbone in limits.allowed_backbones and backbone not in offered:
@@ -3948,12 +3964,28 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         if v1_on:
             app.post("/api/v1/identify")(v1_identify)
 
-            # GET /api/v1/models: the model answering now, by its public name only.
+            # GET /api/v1/models: the default model, then every other one this credential
+            # may name in `model` ("v2"), by public names and ids only.
             @app.get("/api/v1/models")
             def v1_models(request: Request):
-                backbone, method = v1_model(None, request.state.credential)
+                cred = request.state.credential
+                backbone, method = v1_model(None, cred)
                 ident = v1_index(backbone, method, permission_view(), apiv1.Timer())
                 cal = (ident.calibration or {}).get("comparison_id")
+                ready = ready_backbones()
+                others = []
+                for other in sorted(v1_backbones(ready, cred.kind) - {backbone}):
+                    other_id = apiv1.public_model_id(other)
+                    if other_id is None or other not in ready:
+                        continue                    # only a model a request can name
+                    o_ident = v1_index(other, method, permission_view(), apiv1.Timer())
+                    o_cal = (o_ident.calibration or {}).get("comparison_id")
+                    others.append(apiv1.model_entry(
+                        {**answer_model(other, str(o_cal or "")),
+                         "answers_version": answers_version(other, method, permission_view())},
+                        {"records": o_ident.records, "species": len(o_ident.index.species),
+                         "photos": o_ident.embedded},
+                        o_ident.calibration, default=False, model_id=other_id))
                 doc = apiv1.models_doc(
                     {**answer_model(backbone, str(cal or "")),
                      "answers_version": answers_version(backbone, method, permission_view())},
@@ -3962,7 +3994,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     {"max_photos": MAX_PHOTOS, "max_file_mb": MAX_FILE_BYTES // 2**20,
                      "max_request_mb": MAX_REQUEST_BYTES // 2**20, "top_k_max": 10,
                      "photos_per_minute": photos_per_minute},
-                    {k: bool(v) for k, v in v1_parts.items()}, ident.calibration)
+                    {k: bool(v) for k, v in v1_parts.items()}, ident.calibration,
+                    model_id=apiv1.public_model_id(backbone), others=others)
                 return JSONResponse(doc, headers={"Cache-Control": "private, max-age=300"})
 
             # GET /api/v1/usage: this credential's use this month. Reading it costs nothing.
