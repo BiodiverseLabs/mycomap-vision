@@ -21,6 +21,11 @@ Deployment-specific notes live in `CLAUDE.local.md` (git-ignored) when present.
   `POST /api/vision/inat-suggestions/photos` for iNat's suggestions (`inat_suggest.py`,
   off unless `MV_INAT_SUGGESTIONS`), a website find's place only rounded to 0.1 degree;
   nothing else is written to mycomap.org or iNat.
+  A third (Steve, 2026-11-29): a run's page asks mycomap.org's
+  `POST /api/vision/find-context` for its context panel (`find_context.py`, off unless
+  `MV_FIND_CONTEXT`), sending only the run's place at 0.1 degree, its top two species
+  names, the photo count and Vision's own top names, plus the owner's mycomap.org id only
+  when the owner is the one looking. It reads; nothing is written.
 - **Respect iNat's limits.** API: 1 request/s at most (iNat asks for ≤60/min).
   Media: CC photos from the AWS Open Data bucket; all-rights-reserved photos from
   `static.inaturalist.org` under 5 GB/hour and 24 GB/day (we cap at 4 and 20).

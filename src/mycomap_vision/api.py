@@ -383,6 +383,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                identify_log: "identifylog.IdentifyLog | None" = None,
                early_store: "early_answers.Store | None" = None,
                inat_suggestions: "inat_suggest.Suggestions | None | bool" = True,
+               find_context: "find_context.FindContext | None | bool" = True,
                where_looked: "Callable | None | bool" = True,
                excluded_looked: "Callable | None | bool" = True,
                excluded_unsealed: bool | None = None,
@@ -440,6 +441,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     mycomap.org with the signed-in member's own iNat account (inat_suggest.py). True turns
     them on when MV_INAT_SUGGESTIONS is set (off by default); None or False: off; tests pass
     a Suggestions.
+
+    `find_context`: the context panel's record numbers and, for a run's owner, the
+    collection recommendation, asked of mycomap.org (find_context.py). True turns it on
+    when MV_FIND_CONTEXT is set (off by default); None or False: off; tests pass one.
 
     `identify_log`: the append-only log of every answer given or served (identifylog.py),
     for the paper's truth-independence check. None opens state/identify-log.sqlite on the
@@ -823,6 +828,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         inat_suggestions = inat_suggest.Suggestions.from_settings(note=note)
     inat_suggestions = inat_suggestions or None
     app.state.inat_suggestions = inat_suggestions
+    # The context panel (find_context.py; Steve, 2026-11-29): mycomap.org's numbers for a
+    # run, asked when its page is open. Off unless MV_FIND_CONTEXT.
+    if find_context is True:
+        from . import find_context as find_context_mod
+        find_context = find_context_mod.FindContext.from_settings(note=note)
+    find_context = find_context or None
     # Every answer given or served, one row each, insert-only (identifylog.py; Steve,
     # 2026-10-20), beside the observation answers. Written off the request path.
     if identify_log is None:
@@ -2490,6 +2501,24 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             return JSONResponse({"status": "none"}, status_code=404, headers=NOT_INDEXED)
         return JSONResponse(state, status_code=202 if state["status"] == "working" else 503,
                             headers=NOT_INDEXED)
+
+    @app.get("/api/runs/{rid}/context")
+    def read_context(request: Request, rid: str):
+        """The context panel under a run's answer, to anyone with its link: which number
+        DNA-validated MycoMap record the find would be for its top species and runner-up,
+        and, for its owner signed in, the collection recommendation. 404 while the panel
+        is off; 204 when there is nothing to show or mycomap.org could not answer."""
+        read_limit(request)
+        if find_context is None:
+            raise HTTPException(404, "not here", headers=NOT_INDEXED)
+        run = stored_run(rid)
+        who = person(request)
+        owner = (run.get("owner") or {}).get("id")
+        mine = bool(who and owner and str(who.get("sub")) == owner)
+        got = find_context.for_run(rid, run, mine)
+        if got is None or (not got["records"] and got["importance"] is None):
+            return Response(status_code=204, headers=NOT_INDEXED)
+        return JSONResponse(got, headers=NOT_INDEXED)
 
     @app.get("/api/runs/{rid}/looked")
     def read_looked(request: Request, rid: str):

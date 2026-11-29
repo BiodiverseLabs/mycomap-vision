@@ -1,5 +1,6 @@
 // Types and calls for the MycoMap Vision API (`mv serve`, proxied at /api).
 
+import type { FindContextView } from "./findContext";
 import type { Answered } from "./keptRun";
 import type { PublishedBenchmark } from "./compareView";
 import type { Experiment, ExperimentSummary } from "./experiments";
@@ -1426,6 +1427,20 @@ export const lookedApi = {
   read: async (id: string) => lookedReply(await fetch(`/api/runs/${encodeURIComponent(id)}/looked`)),
   ask: async (id: string) => lookedReply(await fetch(`/api/runs/${encodeURIComponent(id)}/looked`, {
     method: "POST", credentials: "same-origin" })),
+};
+
+/** The context panel under a run's answer (find_context.py): mycomap.org's record numbers and,
+ *  for the run's owner, the collection recommendation. null when off, nothing to show, or
+ *  anything else: the panel is extra, never an error on the page. */
+export const contextApi = {
+  async read(id: string): Promise<FindContextView | null> {
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(id)}/context`, { credentials: "same-origin" });
+      return res.status === 200 ? ((await res.json()) as FindContextView) : null;
+    } catch {
+      return null;
+    }
+  },
 };
 
 export const runApi = {
