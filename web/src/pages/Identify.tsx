@@ -50,6 +50,7 @@ import { SafetyNote } from "@/components/SafetyNote";
 import { canStartOver, startOver } from "@/lib/startOver";
 import { InatSuggestions } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
+import { ContextPanel } from "@/components/ContextPanel";
 import { inatForPage, newInatRef } from "@/lib/inatSuggestions";
 import { answerSpecies, bestPerPhoto, CONNECT_URL, othersHeading, yoursLine, yoursPanel } from "@/lib/yours";
 import {
@@ -1246,6 +1247,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
+        {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}
           {r.per_photo.length > 1 && (
