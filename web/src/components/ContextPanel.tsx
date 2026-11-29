@@ -71,9 +71,10 @@ export function ContextPanel({ runId, r }: { runId: string; r: IdentifyResult })
   const { top, runnerUp, importance } = parts;
   const cue = top ? placeCue(species[0]?.place) : [];
   const runnerConf = runnerUp ? species.find((c) => c.name === runnerUp.taxon)?.confidence : null;
-  const split = top && importance;
+  // Side by side only when the card itself is wide enough (two models share a row otherwise).
   return (
-    <section className={`grid gap-4 border-b border-[#4f7a43]/15 bg-white px-4 py-4 sm:px-6 ${split ? "sm:grid-cols-2" : ""}`}
+    <section className="grid gap-4 border-b border-[#4f7a43]/15 bg-white px-4 py-4 sm:px-6"
+             style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}
              data-testid="panel-find-context">
       {top && (
         <div>
@@ -90,13 +91,13 @@ export function ContextPanel({ runId, r }: { runId: string; r: IdentifyResult })
         </div>
       )}
       {importance && (
-        <div className={split ? "sm:border-l sm:border-[#eee5db] sm:pl-4" : ""}>
+        <div className="rounded-md bg-[#faf9f7] px-3 py-2.5">
           <Recommendation v={importance} />
         </div>
       )}
       {runnerUp && (
-        <p className={`text-[13px] text-[#5c4a3a] ${top || importance ? "border-t border-dashed border-[#eee5db] pt-2.5" : ""} ${split ? "sm:col-span-2" : ""}`}
-           data-testid="text-context-runner-up">
+        <p className={`text-[13px] text-[#5c4a3a] ${top || importance ? "border-t border-dashed border-[#eee5db] pt-2.5" : ""}`}
+           style={{ gridColumn: "1 / -1" }} data-testid="text-context-runner-up">
           Also in play: <span className="sci">{runnerUp.taxon}</span>
           {runnerConf != null && <> ({pct(runnerConf)})</>} would be{" "}
           <Chips chips={recordChips(runnerUp, true)} small />
