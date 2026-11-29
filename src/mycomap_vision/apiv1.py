@@ -435,6 +435,21 @@ def model_label(backbone: str | None, site_default: str | None = None) -> str | 
     return f"{PUBLIC_MODEL_NAME} {version}{'-open' if backbone in OPEN_MODELS else ''}"
 
 
+def public_model_id(backbone: str | None) -> str | None:
+    """What a request names a model by in `model` (Steve, 2026-11-29: "lets make the option
+    live"): the version in its public label, "v1" or "v2" ("v0", "v1-open"), never a
+    backbone id. None for a model without a public label, which is reached only by leaving
+    `model` out (when it is the default)."""
+    label = model_label(backbone)
+    prefix = PUBLIC_MODEL_NAME + " "
+    if not label or not label.startswith(prefix):
+        return None
+    token = label[len(prefix):]
+    if token.endswith(BETA_SUFFIX):
+        token = token[: -len(BETA_SUFFIX)]
+    return token or None
+
+
 def public_health(full: dict, served: str | None, backbones,
                   site_default: str | None = None) -> dict:
     """/api/health as anyone may read it: the same figures, with every backbone id (and a
@@ -549,20 +564,32 @@ def likely_coverage(calibration: dict | None) -> dict:
             for rank in LIKELY_RANKS}
 
 
+def model_entry(model: dict, reference: dict, calibration: dict | None, *, default: bool,
+                model_id: str | None) -> dict:
+    """One model in GET /api/v1/models: its public `model` block, `id` (what a request
+    sends as `model` to get it: public_model_id; null for a model reached only as the
+    default), whether it is the default, its reference set, the ranks it answers, the
+    confident rule and how often its likely sets held the right name."""
+    return {**model, "id": model_id, "default": default,
+            "reference": {k: reference.get(k) for k in ("records", "species", "photos")},
+            "ranks": list(ANSWER_RANKS),
+            "confident_at": CONFIDENT_AT,
+            "confident_rule": confident_rule(),
+            "likely_coverage": likely_coverage(calibration)}
+
+
 def models_doc(model: dict, reference: dict, limits: dict, features: dict,
-               calibration: dict | None = None) -> dict:
-    """GET /api/v1/models (docs/api.md §2): the one model answering, by its public name
+               calibration: dict | None = None, *, model_id: str | None = None,
+               others: list[dict] | None = None) -> dict:
+    """GET /api/v1/models (docs/api.md §2): the default model first, by its public name
     (public_model: version, data, calibration date), the reference set it compares with,
-    how often its likely sets held the right name (likely_coverage), what a request may
-    send, and which parts of the API are on here. Never a backbone or method id (Steve,
-    2026-10-11): callers leave `model` out of requests."""
-    return {"models": [{**model, "default": True,
-                        "reference": {k: reference.get(k) for k in ("records", "species",
-                                                                    "photos")},
-                        "ranks": list(ANSWER_RANKS),
-                        "confident_at": CONFIDENT_AT,
-                        "confident_rule": confident_rule(),
-                        "likely_coverage": likely_coverage(calibration)}],
+    how often its likely sets held the right name (likely_coverage), then every other
+    model this credential may name in `model` (`others`, model_entry: the v2 beta while
+    MV_API_V1_BACKBONES lets it through), what a request may send, and which parts of the
+    API are on here. Never a backbone or method id (Steve, 2026-10-11): a model is named by
+    its `id`, "v1" or "v2"."""
+    return {"models": [model_entry(model, reference, calibration, default=True,
+                                   model_id=model_id), *(others or [])],
             "limits": limits,
             "features": features}
 
