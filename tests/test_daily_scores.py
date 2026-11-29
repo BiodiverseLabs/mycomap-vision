@@ -849,6 +849,14 @@ def test_v1_and_v2_are_both_scored_on_the_same_records_on_the_server(conn, tmp_p
         assert a["code_commit"] and a["route_group"] == "primary"
     # Each answers right: the other records of its species name it, with itself left out.
     assert all(r["sp_pos"] == 0 for r in got)
+    # Each answer's named candidates keep their reference records beside the ledger.
+    with store.lock:
+        kept = store.conn.execute("select record_key, model_id, refs_json from cut_answer_refs").fetchall()
+    assert {(k, m) for k, m, _ in kept} == set(by)
+    for _, _, j in kept:
+        refs = json.loads(j)
+        assert set(refs) == {"species", "genus", "family"} and refs["species"]
+        assert all(isinstance(n, int) for n in refs["species"].values())
 
 
 def test_v1_is_never_in_the_public_payload_by_default(conn, tmp_path, monkeypatch):
@@ -1272,3 +1280,65 @@ def test_the_open_count_caveat_counts_held_records_beside_skipped_for_person(con
     assert got["skipped_for_person"]["in_ledger"] == {"primary": 1}
     primary = got["groups"]["primary"]
     assert primary["records"] == 2 and primary["model_guided_review"] == 1
+
+
+# --- how often a rule calls the top name, and is then right (Steve, 2026-11-29) ----------------
+
+def answer_with(species: list[tuple[str, float]], genus: list[tuple[str, float]], refs=None):
+    """One answer with these names and chances, in order."""
+    got = {"lists": {"species": [{"name": n, "confidence": c} for n, c in species],
+                     "genus": [{"name": n, "confidence": c} for n, c in genus],
+                     "family": [{"name": "F", "confidence": 0.9}]},
+           "photos": 2, "place_used": True, "date_used": True}
+    if refs is not None:
+        got["refs"] = refs
+    return got
+
+
+def test_the_report_says_how_often_each_rule_calls_the_top_name_and_how_often_it_is_right(conn, store):
+    add(conn, [{"n": str(k), "name": "A x", "day": "2026-11-23", "route": MANUAL} for k in range(71, 77)])
+    answers = {
+        # Settled outright (0.72) but not "sure" (the next is 0.27): right.
+        "71": answer_with([("A x", 0.72), ("B y", 0.27)], [("A", 0.95), ("B", 0.03)]),
+        # Both rules (0.60, next 0.10): right.
+        "72": answer_with([("A x", 0.60), ("B y", 0.10)], [("A", 0.90), ("B", 0.05)]),
+        # Both rules: wrong.
+        "73": answer_with([("B y", 0.55), ("A x", 0.10)], [("B", 0.80), ("A", 0.10)]),
+        # Neither at species; sure of the genus only (0.60, next 0.15), and settled at genus? no.
+        "74": answer_with([("A x", 0.40), ("B y", 0.30)], [("A", 0.60), ("B", 0.15)]),
+        # Neither at species; the genus at 0.65 with the next at 0.25: neither rule at genus.
+        "75": answer_with([("B y", 0.30), ("A x", 0.25)], [("A", 0.65), ("B", 0.25)]),
+        # Nothing at all.
+        "76": answer_with([("C z", 0.20), ("A x", 0.15)], [("C", 0.40), ("A", 0.30)]),
+    }
+    ds.score_pending(store, conn, [V2], lambda m, recs: answers, frozenset())
+    got = ds.report(store, V2, frozenset())["decisions"]
+    sp, ge = got["species"], got["genus"]
+    assert (sp["settled"]["n"], sp["settled"]["decided"], sp["settled"]["right"]) == (6, 3, 2)
+    assert (sp["sure"]["decided"], sp["sure"]["right"]) == (2, 1), "0.72 next 0.27 is settled, not sure"
+    assert sp["sure"]["precision"] == 0.5 and sp["settled"]["share"] == 0.5
+    assert (ge["settled"]["decided"], ge["settled"]["right"]) == (3, 2)
+    assert (ge["sure_not_species"]["decided"], ge["sure_not_species"]["right"]) == (2, 2)
+    assert got["rules"]["sure"] == {"top_at_least": 0.5, "next_below": 0.2}
+    lo, hi = sp["settled"]["ci95"]
+    assert lo <= round(2 / 3, 4) <= hi
+    # The same figures sit in each group's summary of the internal payload.
+    assert ds._summary(rows(store))["decisions"] == got
+
+
+def test_each_named_candidates_reference_records_are_kept_beside_the_ledger_insert_only(conn, store):
+    add(conn, [{"n": "81", "name": "A x", "day": "2026-11-23", "route": MANUAL},
+               {"n": "82", "name": "A x", "day": "2026-11-23", "route": MANUAL}])
+    refs = {"species": {"A x": 12, "B y": 3}, "genus": {"A": 40}, "family": {"F": 900}}
+    answers = {"81": answer_with([("A x", 0.6), ("B y", 0.1)], [("A", 0.9)], refs=refs),
+               "82": answer_with([("A x", 0.6)], [("A", 0.9)])}       # an answer without refs
+    ds.score_pending(store, conn, [V2], lambda m, recs: answers, frozenset())
+    kept = store.execute("select record_key, refs_json from cut_answer_refs").fetchall()
+    assert [(k, json.loads(j)) for k, j in kept] == [("81", refs)]
+    assert {r["record_key"] for r in rows(store)} == {"81", "82"}, "the ledger itself is unchanged"
+    with pytest.raises(sqlite3.DatabaseError):
+        store.execute("update cut_answer_refs set refs_json = '{}'")
+    with pytest.raises(sqlite3.DatabaseError):
+        store.execute("delete from cut_answer_refs")
+    # A store made before this change takes the new table and keeps its ledger as it is.
+    assert ds.ensure_schema(store) is None

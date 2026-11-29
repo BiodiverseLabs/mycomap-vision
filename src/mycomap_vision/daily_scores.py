@@ -282,6 +282,21 @@ create trigger if not exists cut_routes_no_update before update on cut_routes
 begin select raise(abort, 'cut_routes is a ledger: no UPDATE'); end;
 create trigger if not exists cut_routes_no_delete before delete on cut_routes
 begin select raise(abort, 'cut_routes is a ledger: no DELETE'); end;
+-- Beside cut_answers, never in it (its layout is fixed: ensure_schema refuses a changed one):
+-- the reference records of each name the frozen answer gives, from 2026-11-29 on (Steve:
+-- "all the information needed for these comparisons on an ongoing basis"). Insert-only.
+create table if not exists cut_answer_refs (
+    cohort       text not null,
+    model_id     text not null,
+    record_key   text not null,       -- private: never in a report
+    refs_json    text not null,       -- {rank: {name: reference records}}
+    code_commit  text not null,
+    primary key (cohort, model_id, record_key)
+);
+create trigger if not exists cut_answer_refs_no_update before update on cut_answer_refs
+begin select raise(abort, 'cut_answer_refs is a ledger: no UPDATE'); end;
+create trigger if not exists cut_answer_refs_no_delete before delete on cut_answer_refs
+begin select raise(abort, 'cut_answer_refs is a ledger: no DELETE'); end;
 """
 
 # Remade each time from S2_STOP, so a commit that moves the stop moves the ledger's own refusal.
@@ -798,7 +813,7 @@ def score_pending(store: sqlite3.Connection, manifest: sqlite3.Connection,
                  for c in (g.get("lists") or {}).get("species") or []]
         judge = Judge(manifest, names) if decided else None
         depth = depth_at_cut(manifest, model.cut, judge, answer_key) if decided else None
-        rows, groups = [], Counter()
+        rows, refs, groups = [], [], Counter()
         for rec, gs in decided:
             labs = judge.truth(rec.get("scientific_name"), rec.get("genus"), rec.get("family"))
             outcome = SCORED if labs is not None else NOT_FUNGUS
@@ -831,12 +846,19 @@ def score_pending(store: sqlite3.Connection, manifest: sqlite3.Connection,
                         "species_depth_at_cut": depth(labs.species) if labs.species else None,
                         **judge_lists(lists, labs, judge, answer_key)})
                 rows.append(tuple(base.get(c) for c in COLUMNS))
+                if outcome == SCORED and g.get("refs"):
+                    refs.append((model.id, m.id, rec["observation_id"],
+                                 json.dumps(g["refs"], separators=(",", ":"), sort_keys=True),
+                                 code))
             stats[outcome] += 1
             groups[route["route_group"]] += 1
         with guard:
             with store:
                 store.executemany(f"insert or ignore into cut_answers ({', '.join(COLUMNS)}) "
                                   f"values ({', '.join('?' for _ in COLUMNS)})", rows)
+                store.executemany("insert or ignore into cut_answer_refs (cohort, model_id, "
+                                  "record_key, refs_json, code_commit) values (?, ?, ?, ?, ?)",
+                                  refs)
             learned = learn_routes(store, manifest, model, now, code)
         if learned:
             stats["routes learned"] += learned
@@ -901,6 +923,61 @@ def _days(start: str, end: str) -> list[str]:
 
 def _three(rows: list[dict]) -> dict:
     return {rank: _rank(rows, rank) for rank in RANKS}
+
+
+# The collection rules' "sure" (mycomap.org collectionImportance visionSureness): the top name
+# at least SURE_TOP and the next strictly below SURE_NEXT, at any rank. Unlike the settled
+# rule there is no outright clause: a top name at 0.72 with the next at 0.27 is not sure.
+SURE_TOP = 0.50
+SURE_NEXT = 0.20
+
+
+def _tops(row: dict, rank: str) -> tuple[float | None, float | None]:
+    """The frozen answer's top two chances at `rank` (None when not given)."""
+    names = (json.loads(row["ranks_json"] or "{}").get(rank) or [])
+    conf = [c.get("confidence") for c in names]
+    return (conf[0] if conf else None), (conf[1] if len(conf) > 1 else None)
+
+
+def _cell(rows: list[dict], decided, rank: str) -> dict:
+    """Of the rows with a label at `rank`: how many the rule decided, how many of those had
+    the right name first, and that share with its 95% Wilson interval."""
+    from .heldout_report import wilson
+    use = _labelled(rows, rank)
+    mine = [r for r in use if decided(r)]
+    k = sum(r[POS[rank]] == 0 for r in mine)
+    ci = wilson(k, len(mine))
+    return {"n": len(use), "decided": len(mine), "share": _rate(len(mine), len(use)),
+            "right": k, "precision": _rate(k, len(mine)), "ci95": list(ci) if ci else None}
+
+
+def decisions(rows: list[dict]) -> dict:
+    """How often a rule calls the top name, and how often it is then right (Steve,
+    2026-11-29), from the frozen answers alone:
+      settled  Vision's answer headline and the API's `confident` (settled.py): species at
+               SETTLED_AT outright, or SPECIES_SETTLED_MIN with the next below
+               SPECIES_RUNNER_UP_MAX; genus at SETTLED_AT.
+      sure     the collection rules' (SURE_TOP, next below SURE_NEXT); at genus only for the
+               rows not sure at species, as the rules read it.
+    Aggregates only."""
+    from .settled import rule, settled
+
+    def is_settled(rank):
+        return lambda r: settled(rank, *_tops(r, rank))
+
+    def is_sure(rank):
+        def check(r):
+            top, nxt = _tops(r, rank)
+            return top is not None and top >= SURE_TOP and (nxt is None or nxt < SURE_NEXT)
+        return check
+
+    sure_species = is_sure("species")
+    return {"rules": {"settled": rule(), "sure": {"top_at_least": SURE_TOP, "next_below": SURE_NEXT}},
+            "species": {"settled": _cell(rows, is_settled("species"), "species"),
+                        "sure": _cell(rows, sure_species, "species")},
+            "genus": {"settled": _cell(rows, is_settled("genus"), "genus"),
+                      "sure_not_species": _cell(rows, lambda r: not sure_species(r)
+                                                and is_sure("genus")(r), "genus")}}
 
 
 def routes(store: sqlite3.Connection, cohort: Declared) -> dict[str, dict]:
@@ -989,6 +1066,7 @@ def report(store: sqlite3.Connection, model: Declared, held: frozenset, lock=Non
                            "photos": photos, **_three(rows)},
             "rolling_7_days": {"through": span[-1], **days[-1]["rolling_7_days"]},
             "top_k": {"k": list(KS), **{rank: _top_k(rows, rank) for rank in RANKS}},
+            "decisions": decisions(rows),
             "species_by_depth": _by_depth(rows)}
 
 
@@ -1057,7 +1135,8 @@ def paired(store: sqlite3.Connection, cohort: Declared, comp: Companion, held: f
 def _summary(rows: list[dict]) -> dict:
     scored = [r for r in rows if r["outcome"] == SCORED]
     return {"records": len(scored), **_three(scored),
-            "top_k": {"k": list(KS), **{rank: _top_k(scored, rank) for rank in RANKS}}}
+            "top_k": {"k": list(KS), **{rank: _top_k(scored, rank) for rank in RANKS}},
+            "decisions": decisions(scored)}
 
 
 # What .org would need to send for the open counts (rulings 900b62b 6, 115ef57): records
