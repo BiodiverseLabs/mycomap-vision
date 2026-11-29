@@ -429,6 +429,17 @@ model's result, not a `results` list.
     the next at 0.07 headlined only its genus; such a species is now `confident` and is
     the `answer`. Between 0.50 and 0.70, `confident` at species can therefore now be
     `true` where it was `false`; it is never `false` where it was `true`.
+  - Since 2026-11-29 (Steve): a species is never `confident` when its place cue says
+    `far_from_known` (its nearest DNA-verified record is over 300 km from the find, where a
+    top answer was right under a third of the time); the genus or family is then the
+    answer. And a species' `confidence` stands only as far as its references carry it
+    (src/mycomap_vision/thinref.py): a species with a single reference record never reads
+    above 0.49, so it is never `confident`, and each band of reference counts (1, 2-4,
+    5-19, 20-99, 100+) is scaled by a factor fitted on the comparison's held-out records
+    (`min(1, right share / mean confidence)`, at least 30 records a band). Until a
+    comparison has fitted the factors only the cap applies. Which names are in a `likely`
+    set is still decided on the chances the set was fitted on; the chance shown beside each
+    is the scaled one. Genus and family are unchanged.
 
   The website's answer headline (web/src/lib/answer.ts), this flag and the "the genus looks
   settled" hint all follow the one rule (src/mycomap_vision/settled.py), tested on one

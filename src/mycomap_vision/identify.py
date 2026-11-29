@@ -25,6 +25,7 @@ from urllib.parse import quote
 import numpy as np
 
 from . import config, fungusgate, likely, phototypes, taxonomy, twins
+from . import thinref
 from .embed import normalise
 from .methods import rows_at
 from .serving import map_embeddings
@@ -323,6 +324,7 @@ class Identifier:
         labels = {rank: np.array(names, dtype=str) for rank, names in index.labels.items()}
         counts = {rank: park(c) for rank, c in self.rank_counts.items()}
         index.species = index.ref_count = index.labels = self.rank_counts = None
+        self._species_refs = None              # thinref's per-name counts: made again on use
         gc.collect()
         index.species = species.tolist()
         index.ref_count = Counter(dict(zip(index.species, refs.tolist())))
@@ -678,6 +680,7 @@ class Identifier:
             finite = np.isfinite(rs)
             conf = np.zeros_like(rs, dtype=np.float64)
             conf[finite] = softmax_confidence(rs[finite], self.temperature(rank))
+            conf = self._thin_adjusted(rank, conf)
             order = np.argsort(-np.where(finite, rs, -np.inf))[:top_k]
             candidates = [{"name": names[i], "score": round(float(rs[i]), 4),
                            "confidence": round(float(conf[i]), 4),
@@ -712,6 +715,9 @@ class Identifier:
             probs = likely.probabilities(rank_scores(scores, self.index, rank),
                                          self.temperature(rank))
             chosen, capped = likely.likely_set(probs, fit["floor"])
+            # The set is chosen on the chances it was fitted on; the chance shown beside each
+            # name is the one the ranking shows (thinref.py).
+            probs = self._thin_adjusted(rank, probs)
             out[rank] = {
                 # How often such a set held the truth on records it was not fitted on
                 # (likely.stated_coverage): what was achieved, never the target alone.
@@ -723,6 +729,18 @@ class Identifier:
                 "capped": capped,
             }
         return out
+
+    def _thin_adjusted(self, rank: str, conf: np.ndarray) -> np.ndarray:
+        """A rank's chances as far as each name's references carry them (thinref.py):
+        species only, the single-reference cap and the fitted reference-band factors."""
+        if rank != "species":
+            return conf
+        refs = getattr(self, "_species_refs", None)
+        names = self.index.labels[rank]
+        if refs is None or len(refs) != len(names):
+            counts = self.rank_counts[rank]
+            refs = self._species_refs = np.array([counts.get(n, 0) for n in names], dtype=np.int64)
+        return thinref.adjust(conf, refs, thinref.factors(self.calibration, rank))
 
     @staticmethod
     def _position(name: str | None, names: list[str], rs: np.ndarray, finite: np.ndarray,

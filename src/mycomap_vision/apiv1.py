@@ -317,7 +317,8 @@ def mark_confident(result: dict) -> dict:
     A rank's top name is confident when the find is a fungus by the gate (or the gate
     didn't run) and it is settled (settled.py): genus and family at CONFIDENT_AT; species
     at CONFIDENT_AT, or at SPECIES_SETTLED_MIN with every other species (in `ranks` or
-    `likely`) below SPECIES_RUNNER_UP_MAX. `answer` is the finest confident rank. A
+    `likely`) below SPECIES_RUNNER_UP_MAX, and never a species far from every DNA record of
+    it (its place cue's `far_from_known`). `answer` is the finest confident rank. A
     withheld confidence (None) is never confident, nor is any rank outside
     CONFIDENT_RANKS."""
     gate = result.get("gate")
@@ -329,7 +330,10 @@ def mark_confident(result: dict) -> dict:
         if cands and fungus:
             second = runner_up(cands[0]["name"], cands[1:],
                                (likely.get(rank) or {}).get("names"))
-            top_ok = settled(rank, cands[0].get("confidence"), second)
+            # A species whose nearest DNA record is far away (placeprior.FAR_KM) is never the
+            # answer (Steve, 2026-11-29): a top answer there was right under a third of the time.
+            far = rank == "species" and (cands[0].get("place") or {}).get("far_from_known") is True
+            top_ok = settled(rank, cands[0].get("confidence"), second) and not far
         for i, c in enumerate(cands):
             c["confident"] = bool(i == 0 and top_ok)
     for rank in CONFIDENT_RANKS:

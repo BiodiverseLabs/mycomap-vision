@@ -98,7 +98,10 @@ export function answerFor(r: Result, gate: { notFungus: boolean; withheld: boole
   }
   const tops = FINEST_FIRST.map((rank) => top(r, rank));
   if (!tops.some(Boolean)) return null;
-  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, runnerUp(r, t.rank, t.name)));
+  // A species far from every DNA record of it is never the headline (Steve, 2026-11-29; the
+  // API's answer follows the same rule: apiv1.mark_confident).
+  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, runnerUp(r, t.rank, t.name))
+    && !(t.rank === "species" && t.place?.far_from_known === true));
   const headline = at >= 0 ? tops[at] : null;
   const headlineRank = headline?.rank;
   const above = RANKS.filter((rank) => !headlineRank || RANKS.indexOf(rank) < RANKS.indexOf(headlineRank))

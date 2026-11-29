@@ -25,6 +25,10 @@ def as_result(case: dict) -> dict:
            "gate": {"verdict": "fungus"}}
     if case.get("likely"):
         out["likely"] = {rank: {"names": names(pairs)} for rank, pairs in case["likely"].items()}
+    for rank in case.get("far") or []:
+        for names_ in (out["ranks"].get(rank), (out.get("likely", {}).get(rank) or {}).get("names")):
+            if names_:
+                names_[0]["place"] = {"far_from_known": True}
     return out
 
 
