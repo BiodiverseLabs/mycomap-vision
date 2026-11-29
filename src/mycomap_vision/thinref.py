@@ -31,6 +31,9 @@ SINGLE_CAP = 0.49
 DEPTH_BANDS = ((1, 1, "1"), (2, 4, "2-4"), (5, 19, "5-19"), (20, 99, "20-99"),
                (100, 10**9, "100+"))
 MIN_BAND_RECORDS = 30      # fewer held-out records in a band: no factor for it
+# Photo-count bands (Steve, 2026-11-29: "adjust the chances themselves by photo count, the
+# way the reference-count fix does"), fitted and applied the same way: none until fitted.
+PHOTO_BANDS = ((1, 1, "1"), (2, 2, "2"), (3, 3, "3"), (4, 10**6, "4+"))
 
 
 def band(refs: int) -> str:
@@ -42,14 +45,22 @@ def band(refs: int) -> str:
     return DEPTH_BANDS[-1][2]
 
 
-def fit_depth(rows) -> dict:
+def _band_of(n: int, bands) -> str:
+    n = max(1, int(n))
+    for lo, hi, label in bands:
+        if lo <= n <= hi:
+            return label
+    return bands[-1][2]
+
+
+def fit_depth(rows, bands=DEPTH_BANDS) -> dict:
     """The factors from held-out answers: `rows` are (reference records of the top species,
     its stated chance, whether it was right). Per band: how many, their mean chance, how many
     were right, and `factor` = min(1, right share / mean chance), or None below
-    MIN_BAND_RECORDS records."""
-    acc: dict[str, list] = {label: [0, 0.0, 0] for _, _, label in DEPTH_BANDS}
+    MIN_BAND_RECORDS records. `bands`: the reference bands, or PHOTO_BANDS (fit_photos)."""
+    acc: dict[str, list] = {label: [0, 0.0, 0] for _, _, label in bands}
     for refs, conf, right in rows:
-        a = acc[band(refs)]
+        a = acc[_band_of(refs, bands)]
         a[0] += 1
         a[1] += float(conf)
         a[2] += int(bool(right))
@@ -64,6 +75,20 @@ def fit_depth(rows) -> dict:
     return {"bands": out, "min_band_records": MIN_BAND_RECORDS}
 
 
+def fit_photos(rows) -> dict:
+    """fit_depth by how many photos answered: `rows` are (photos, top species chance, right)."""
+    return fit_depth(rows, PHOTO_BANDS)
+
+
+def photo_factor(calibration: dict | None, n_photos: int | None, rank: str = "species") -> float | None:
+    """The fitted factor for an answer from `n_photos` photos, or None (none fitted, or not known)."""
+    if not n_photos:
+        return None
+    fit = ((calibration or {}).get("photos") or {}).get(rank) or {}
+    b = (fit.get("bands") or {}).get(_band_of(n_photos, PHOTO_BANDS)) or {}
+    return b.get("factor") if isinstance(b, dict) else None
+
+
 def factors(calibration: dict | None, rank: str = "species") -> dict[str, float]:
     """The fitted factors of a calibration (evaluate.latest_calibration's `depth`), by band;
     empty when none were fitted."""
@@ -72,11 +97,14 @@ def factors(calibration: dict | None, rank: str = "species") -> dict[str, float]
             if isinstance(b, dict) and b.get("factor") is not None}
 
 
-def adjust(conf: np.ndarray, refs: np.ndarray, band_factors: dict[str, float] | None = None
-           ) -> np.ndarray:
+def adjust(conf: np.ndarray, refs: np.ndarray, band_factors: dict[str, float] | None = None,
+           photos: float | None = None) -> np.ndarray:
     """The chances of one rank's names (`conf`, aligned with `refs`, their reference records),
-    scaled by their band's factor and with the single-reference cap. A new array."""
+    scaled by their band's factor and by the answer's photo-count factor (`photos`, below 1
+    only), with the single-reference cap last. A new array."""
     out = np.asarray(conf, dtype=np.float64).copy()
+    if photos is not None and photos < 1.0:
+        out *= photos
     refs = np.asarray(refs, dtype=np.int64)
     if band_factors:
         for lo, hi, label in DEPTH_BANDS:

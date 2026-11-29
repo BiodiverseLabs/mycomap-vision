@@ -333,7 +333,8 @@ def mark_confident(result: dict) -> dict:
             # A species whose nearest DNA record is far away (placeprior.FAR_KM) is never the
             # answer (Steve, 2026-11-29): a top answer there was right under a third of the time.
             far = rank == "species" and (cands[0].get("place") or {}).get("far_from_known") is True
-            top_ok = settled(rank, cands[0].get("confidence"), second) and not far
+            top_ok = settled(rank, cands[0].get("confidence"), second,
+                             result.get("photos")) and not far
         for i, c in enumerate(cands):
             c["confident"] = bool(i == 0 and top_ok)
     for rank in CONFIDENT_RANKS:

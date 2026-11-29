@@ -87,7 +87,7 @@ test("the screenshot: Deconica montana 62% against 7% is the headline, over Deco
 // The same case table the API's `answer` is tested on (tests/test_settled_rule.py), so the
 // page's headline and the API's confident flags agree.
 type Pair = [string, number];
-interface RuleCase { why: string; ranks: Record<Rank, Pair[]>; likely?: Partial<Record<Rank, Pair[]>>; far?: Rank[]; headline: Rank | null }
+interface RuleCase { why: string; ranks: Record<Rank, Pair[]>; likely?: Partial<Record<Rank, Pair[]>>; far?: Rank[]; photos?: number; headline: Rank | null }
 const CASES: RuleCase[] = JSON.parse(readFileSync(
   new URL("../../../tests/data/settled_rule_cases.json", import.meta.url), "utf-8")).cases;
 
@@ -99,7 +99,7 @@ test("the headline matches the API's answer on every case in the shared table", 
       [rank, ps.map(([name, p], i) => c(name, p, far(rank, i)))])) as Record<Rank, Candidate[]>;
     const likely = k.likely && Object.fromEntries(Object.entries(k.likely).map(([rank, ps]) =>
       [rank, set(0.8, ...ps)])) as IdentifyResult["likely"];
-    assert.equal(answerFor(result(ranks, likely), fungus)!.headline?.rank ?? null, k.headline, k.why);
+    assert.equal(answerFor({ ...result(ranks, likely), photos: k.photos }, fungus)!.headline?.rank ?? null, k.headline, k.why);
   }
 });
 

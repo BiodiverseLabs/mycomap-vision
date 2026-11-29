@@ -440,6 +440,14 @@ model's result, not a `results` list.
     comparison has fitted the factors only the cap applies. Which names are in a `likely`
     set is still decided on the chances the set was fitted on; the chance shown beside each
     is the scaled one. Genus and family are unchanged.
+  - Also since 2026-11-29: from one photo a species is `confident` only at 0.90 or more
+    (settled.ONE_PHOTO_SPECIES_MIN; `confident_rule.species.one_photo`), and the answer's
+    top-level **`photo_request`** (`{"why", "text"}` or `null`, src/mycomap_vision/
+    photoadvice.py) asks for more photos first: `one_photo` when one photo answered and no
+    species is at 0.90, `habitat_only` when every answering photo is a habitat photo. The
+    one-photo line among `hints` is then left out, so it is said once. Chances can also be
+    scaled by photo count (bands 1, 2, 3, 4+), fitted beside the reference bands in the
+    comparison (`calibration.photos`); none are fitted yet.
 
   The website's answer headline (web/src/lib/answer.ts), this flag and the "the genus looks
   settled" hint all follow the one rule (src/mycomap_vision/settled.py), tested on one

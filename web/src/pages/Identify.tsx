@@ -1398,10 +1398,18 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
   return (
     <section className="border-b border-[#4f7a43]/15 bg-[#f1f6ec] px-4 py-5 sm:px-6 scroll-mt-20 text-[#4a3728]"
              data-answer-box data-testid="box-answer">
+      {r.photo_request && (
+        <div className="mb-3 flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-[#7a4a0f]"
+             role="note" data-testid="note-photo-request">
+          <Camera className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{r.photo_request.text}
+        </div>
+      )}
       <p className="text-xs font-semibold uppercase tracking-wider text-[#4f7a43]">
         {a.lookAlike
           ? "Closest DNA-verified look-alike"
-          : `Best answer from ${shared ? "these" : "your"} ${photos === 1 ? "photo" : `${photos} photos`}`}
+          : photos === 1
+            ? "Best answer from one photo"
+            : `Best answer from ${shared ? "these" : "your"} ${photos} photos`}
       </p>
       {h ? (
         <>

@@ -24,14 +24,21 @@ SETTLED_AT = 0.70             # genus and family (Steve, 2026-10-11)
 # SPECIES_RUNNER_UP_MAX.
 SPECIES_SETTLED_MIN = 0.50
 SPECIES_RUNNER_UP_MAX = 0.20
+# From one photo a species is settled only at this (Steve, 2026-11-29: on one photo an answer
+# at 90% or more was right 95% of the time, one below it often was not).
+ONE_PHOTO_SPECIES_MIN = 0.90
 SETTLED_RANKS = ("family", "genus", "species")    # coarse to fine
 
 
-def settled(rank: str, top: float | None, runner_up: float | None = None) -> bool:
+def settled(rank: str, top: float | None, runner_up: float | None = None,
+            photos: int | None = None) -> bool:
     """Whether a rank's top name is settled. `top`: its calibrated chance; `runner_up`: the
-    best other name's at the same rank (None when no other name is known)."""
+    best other name's at the same rank (None when no other name is known); `photos`: how many
+    photos answered (None: not known). From one photo a species needs ONE_PHOTO_SPECIES_MIN."""
     if rank not in SETTLED_RANKS or top is None:
         return False
+    if rank == "species" and photos == 1:
+        return top >= ONE_PHOTO_SPECIES_MIN
     if top >= SETTLED_AT:
         return True
     return (rank == "species" and top >= SPECIES_SETTLED_MIN
@@ -49,5 +56,6 @@ def runner_up(top_name: str, *lists: Iterable[dict]) -> float | None:
 def rule() -> dict:
     """The rule as GET /api/v1/models states it (`confident_rule`)."""
     return {"species": {"outright": SETTLED_AT, "min": SPECIES_SETTLED_MIN,
-                        "runner_up_below": SPECIES_RUNNER_UP_MAX},
+                        "runner_up_below": SPECIES_RUNNER_UP_MAX,
+                        "one_photo": ONE_PHOTO_SPECIES_MIN},
             "genus": SETTLED_AT, "family": SETTLED_AT}
