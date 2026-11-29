@@ -82,3 +82,21 @@ def test_the_models_list_shows_only_the_default_while_v2_stays_on_the_site(conn,
     client = server(conn, tmp_path, default=V1, api_v1=None)
     doc = client.get("/api/v1/models", headers=DEV).json()
     assert len(doc["models"]) == 1 and doc["models"][0]["default"] is True
+
+
+def test_the_api_docs_show_the_model_option_on_every_request_that_takes_it():
+    """vision.mycomap.org/api-docs and mycomap.org's "MycoMap Vision API" tab read this one
+    outline (apidocs.py), so both show the option."""
+    from mycomap_vision import apidocs
+    doc = apidocs.outline({k: True for k in ("identify", "sessions", "by_observation",
+                                             "taxon_counts", "usage", "models")})
+    eps = {(e["method"], e["path"]): e for e in apidocs.endpoints(doc)}
+    for key in (("POST", "/identify"), ("POST", "/identify/inat/{observation_id}"),
+                ("POST", "/identify/mo/{observation_id}"), ("POST", "/sessions")):
+        names = [f[0] for f in eps[key].get("fields", [])]
+        assert "model" in names, key
+    models = eps[("GET", "/models")]
+    assert '"id": "v2"' in models["response"] and '"id": "v1"' in models["response"]
+    text = str(doc)
+    assert "There is one model" not in text
+    assert "bioclip" not in text.lower(), "the docs never name a backbone"

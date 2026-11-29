@@ -84,6 +84,10 @@ def _json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
+# The `model` option (Steve, 2026-11-29: "lets make the option live on the site").
+MODEL_NOTE = "Which model answers: `v1` (the default) or `v2` (MycoMap Vision v2, in beta). Leave it out for the default. `GET /models` lists the models your token may name; a model not listed there is refused (400 `model_not_offered`). Every answer's `model.label` says which model gave it."
+
+
 def outline(enabled: dict[str, bool]) -> dict:
     """The outline, with each endpoint `available` when `enabled` says its part is on
     here, else `planned`. Parts: identify, sessions, by_observation, taxon_counts, usage,
@@ -96,6 +100,7 @@ def outline(enabled: dict[str, bool]) -> dict:
         ["latitude, longitude", "number", "no", "Decimal degrees, sent together. Used to weigh the names and for each name's place cue, never stored."],
         ["observed_on", "YYYY-MM-DD", "no", "The day it was found, used like the place. Read from the photo's EXIF date when not sent."],
         ["top_k", "1–10", "no", "Candidates per rank (default 5)."],
+        ["model", "`v1` or `v2`", "no", MODEL_NOTE],
         ["client_ref", "string ≤ 64", "no", "Your id for the find. The same find identified again within a day (or after its session) isn't counted twice."],
         ["include", "photo indices", "no", "Photos to count even though their photo type would leave them out (0-based, comma-separated, such as `1,3`); see `photo_types`. Ignored while photo types are off."],
     ]
@@ -156,6 +161,7 @@ def outline(enabled: dict[str, bool]) -> dict:
                             ["top_k", "1–10", "no", "Candidates per rank."],
                             ["client_ref", "string ≤ 64", "no", "Defaults to inat:<id>, so the same observation within a day is counted once."],
                             ["rerun", "boolean", "no", "Run it afresh and replace the kept answer (default false)."],
+                            ["model", "`v1` or `v2`", "no", "As for identify. Each model keeps its own answer."],
                             ["include", "list of photo indices", "no", "As for identify (`[1]`). An answer is kept for each set of photos counted, so one kept without a photo is never served for a call that includes it."]],
                  "request": ("curl -X POST " + BASE_URL + "/identify/inat/123456789 \\\n"
                              "  -H 'Authorization: Bearer YOUR_TOKEN' \\\n"
@@ -189,6 +195,7 @@ def outline(enabled: dict[str, bool]) -> dict:
                             ["use_date", "boolean", "no", "As above."],
                             ["top_k", "1–10", "no", "Candidates per rank."],
                             ["client_ref", "string ≤ 64", "no", "Defaults to mo:<id>."],
+                            ["model", "`v1` or `v2`", "no", "As for identify."],
                             ["rerun", "boolean", "no", "As above."],
                             ["include", "list of photo indices", "no", "As above."]],
                  "notes": ["Mushroom Observer asks for one request every 5 seconds, photos "
@@ -223,7 +230,8 @@ def outline(enabled: dict[str, bool]) -> dict:
                  "auth": "Vision token",
                  "fields": [["latitude, longitude", "number", "no", "As for identify."],
                             ["observed_on", "YYYY-MM-DD", "no", "As for identify."],
-                            ["client_ref", "string ≤ 64", "no", "Your own id for the find."]],
+                            ["client_ref", "string ≤ 64", "no", "Your own id for the find."],
+                            ["model", "`v1` or `v2`", "no", "As for identify; every photo in the session is answered by it."]],
                  "response": _json({"session_id": "s_7Yp2…", "expires_at": "2026-10-11T15:42:00Z",
                                     "max_photos": 10,
                                     "model": SHORT_MODEL})},
@@ -265,9 +273,16 @@ def outline(enabled: dict[str, bool]) -> dict:
                                     "totals": {"records": LIVE_REFERENCE["records"]}}),
                  "notes": ["Cached for an hour; send `If-None-Match` with the last `ETag`."]},
                 {"type": "endpoint", "method": "GET", "path": "/models",
-                 "status": status("models"), "summary": "The model answering now and its reference set.",
+                 "status": status("models"), "summary": "The models you may use, the default first, each with its reference set.",
                  "auth": "Vision token",
-                 "response": _json({"models": [{**LIVE_MODEL, "default": True,
+                 "response": _json({"models": [{**LIVE_MODEL, "id": "v1", "default": True,
+                                                "confident_at": CONFIDENT_AT,
+                                                "confident_rule": confident_rule(),
+                                                "reference": LIVE_REFERENCE},
+                                               {"name": "MycoMap Vision v2 (beta)",
+                                                "label": "MycoMap Vision v2 (beta)",
+                                                "version": None, "data": None,
+                                                "id": "v2", "default": False,
                                                 "confident_at": CONFIDENT_AT,
                                                 "confident_rule": confident_rule(),
                                                 "reference": LIVE_REFERENCE}],
@@ -276,7 +291,10 @@ def outline(enabled: dict[str, bool]) -> dict:
                            "request limits and which parts of the API are on.",
                            "`answers_version` names what Vision answers from now; a kept "
                            "answer under another one says `answered.current: false`.",
-                           "There is one model; leave `model` out of your requests."]},
+                           "Each model's `id` is what you send as `model` (`v1`, `v2`). Only the "
+                           "default model carries a `version` and `data` card; v2 in beta shows "
+                           "`null` for both.",
+                           MODEL_NOTE]},
                 {"type": "endpoint", "method": "GET", "path": "/usage",
                  "status": status("usage"), "summary": "Your token's use and limit this month.",
                  "auth": "Vision token",

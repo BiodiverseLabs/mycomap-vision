@@ -40,7 +40,7 @@ waits of 5–40 s. Vision can check the token itself, so the proxy would gain no
 | `GET /api/v1/sessions/{id}` | the current combined result |
 | `DELETE /api/v1/sessions/{id}/photos/{photo_ref}` | the user removed a photo; re-scored |
 | `DELETE /api/v1/sessions/{id}` | end the session (on save or discard); everything deleted |
-| `GET /api/v1/models` | the served model, its reference set and calibration date |
+| `GET /api/v1/models` | the default model, then every other model the credential may name in `model` (each with its `id`), their reference sets and calibration dates |
 | `GET /api/v1/taxon-counts` | DNA-validated reference records per species, genus, family (§7) |
 | `GET /api/v1/usage` | this credential's quota and use this period |
 
@@ -58,7 +58,7 @@ answered from a proxy's cache.
 | `photos` | file, 1–10 | the same find, several angles. JPEG preferred; PNG and WebP accepted |
 | `latitude`, `longitude` | number, optional | decimal degrees; scoring only, never stored |
 | `observed_on` | `YYYY-MM-DD`, optional | the day it was found |
-| `model` | string, optional | one of `GET /api/v1/models`; default the served default (for an app token, the site's when `MV_SITE_DEFAULT_BACKBONE` is set, §9). One model per request |
+| `model` | string, optional | a model's public `id` from `GET /api/v1/models`: `"v1"` or `"v2"` (Steve, 2026-11-29), read without case; default the served default (for an app token, the site's when `MV_SITE_DEFAULT_BACKBONE` is set, §9). A model API v1 doesn't offer here is refused 400 `model_not_offered` (`MV_API_V1_BACKBONES`, §9). Backbone ids (`backbone/method`) still work for mycomap.org's own calls and are never documented publicly. One model per request; the same field on by-observation (§3.2) and on opening a session (§3.3) |
 | `top_k` | int 1–10, optional | candidates per rank, default 5 |
 | `client_ref` | string 1–64, optional | the caller's id for the find: the same find counted in the last 24 h (by its session or an earlier call) isn't counted again (§6.4) |
 | `include` | photo indices, optional | 0-based, comma-separated: photos to count even though their photo type would leave them out (`photo_types`, §4). Ignored while photo types are off |
@@ -240,8 +240,12 @@ the app reads the lines from mycomap.org; Vision's answers are unchanged.
 
 ### 3.4 Model and usage
 
-`GET /api/v1/models` (any credential; `Cache-Control: private, max-age=300`): the one
-model answering, by its public name only. Requests leave `model` out. It answers for the
+`GET /api/v1/models` (any credential; `Cache-Control: private, max-age=300`): the default
+model first (`default: true`), then each other model this credential may name in `model`
+(2026-11-29: the v2 beta, while `MV_API_V1_BACKBONES` lets it through), by public names only.
+Each carries `id`, the value a request sends as `model` (`"v1"`, `"v2"`; `null` for a model
+reached only as the default); only the default's card fills `version` and `data`, the v2
+beta shows `null` for both. A request that names no model gets the default. It answers for the
 credential asking: an app token gets the site's default model when `MV_SITE_DEFAULT_BACKBONE`
 is set (§9), mycomap.org's server key and developer keys `MV_DEFAULT_BACKBONE`'s.
 
@@ -801,7 +805,7 @@ upper bound, and expect fewer `confident` answers in the field.
 | `MV_TAXON_COUNTS=1` | `GET /api/v1/taxon-counts` (§7) |
 | `MV_DEFAULT_METHOD` | the method an identification uses (default `nearest+mean`). The box serves `nearest+mean+place`, which answers as `nearest+mean` without a place or date; from Steve's decision of 2026-10-18 (E32), `nearest+mean-records-balanced+place`, which scores each species by its two best specimens and counts an MO/iNat cross-post as one. If it can't answer, it falls back to `nearest+mean-records-balanced`, then `nearest+mean+place`, then `nearest+mean`. No method or backbone id appears in any v1 answer. |
 | `MV_DEFAULT_BACKBONE` | the model an identification that names none uses, on every path: the site's Identify page (selected first), API v1, the app's sessions, by-observation and its kept answers, taxon counts, the nightly advance predictions, Human Feedback's re-asks and excluded-photo maps, How it works' numbers, and the public `/api/health` "MycoMap Vision". If it isn't served here (not allowed, no embeddings, refused for want of its gate), those are refused (site 503, v1 503 `not_served`, predictions skipped) and nothing stands in for it: a `[default]` line at startup and `default_backbone` in the server-key `/api/health` say why. The site then selects no model, says so, and lets a person choose another one. Unset: the first ready backbone by name, as before; deprecated on a server with more than one model, where names would decide the default |
-| `MV_API_V1_BACKBONES` | the models API v1 answers with (comma list). Unset: the default model only. A request naming another model the site offers is refused (400 `model_not_offered`); one naming no model gets the default, as always. An app token may also use `MV_SITE_DEFAULT_BACKBONE` |
+| `MV_API_V1_BACKBONES` | the models API v1 answers with (comma list of backbone ids). Unset: the default model only. A request naming another model the site offers (`"model": "v2"`) is refused (400 `model_not_offered`); one naming no model gets the default, as always. Listing v2 here (Steve, 2026-11-29) lets developer keys, mycomap.org's key and app tokens name it, and puts it in `GET /api/v1/models`; the default is unchanged. An app token may also use `MV_SITE_DEFAULT_BACKBONE` |
 | `MV_SITE_DEFAULT_BACKBONE` | the model the site's visitors and the app get when they name none (Steve, 2026-11-24: stage 1 of the default switch, docs/deploy.md "Switching the default model"): the Identify page selects it first (`/api/models` `site_default_backbone`, `site_default_ready`), the site's uploads and "from a link" naming no model use it, and so do API v1 calls with an app token (sessions, identify, by-observation, kept answers, `/api/v1/models`). mycomap.org's server key and developer keys keep `MV_DEFAULT_BACKBONE`, and so do taxon counts, advance predictions, Human Feedback, How it works and the public health's "MycoMap Vision". Refused (site 503, v1 503 `not_served`), never replaced, while it isn't served. A named model is "(beta)" only while it is not this. Unset: `MV_DEFAULT_BACKBONE`, exactly as before |
 | `MV_TWIN_GROUPS` | the cross-post twin groups (`mv twin-groups`) the specimen scoring needs; default: `twin-groups.tsv` in the served release |
 | `MV_SEARCH_INT8=1` | the fast int8 search of the reference set (docs/capacity.md, option C) |
