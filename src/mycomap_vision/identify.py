@@ -25,6 +25,7 @@ from urllib.parse import quote
 import numpy as np
 
 from . import config, fungusgate, likely, phototypes, taxonomy, twins
+from . import photoadvice, thinref
 from .embed import normalise
 from .methods import rows_at
 from .serving import map_embeddings
@@ -66,7 +67,8 @@ def improvement_hints(n_photos: int, ranks: dict[str, list[dict]],
     # The same "settled" rule as the answer headline and the API's `confident` (settled.py),
     # so the hint never says the species is open when the headline names it.
     if (len(species) > 1 and settled("genus", ge_conf)
-            and not settled("species", sp_conf, runner_up(species[0]["name"], species[1:]))):
+            and not settled("species", sp_conf, runner_up(species[0]["name"], species[1:]),
+                            n_photos)):
         hints.append(f"The genus looks settled, but {species[0]['name']} and "
                      f"{species[1]['name']} are close. Clear photos of the underside and stem "
                      "base, or DNA sequencing, would separate them.")
@@ -323,6 +325,7 @@ class Identifier:
         labels = {rank: np.array(names, dtype=str) for rank, names in index.labels.items()}
         counts = {rank: park(c) for rank, c in self.rank_counts.items()}
         index.species = index.ref_count = index.labels = self.rank_counts = None
+        self._species_refs = None              # thinref's per-name counts: made again on use
         gc.collect()
         index.species = species.tolist()
         index.ref_count = Counter(dict(zip(index.species, refs.tolist())))
@@ -475,6 +478,10 @@ class Identifier:
                 p["photo_type"] = tagged[p["photo"]]
             out["photo_types"] = {**typed, "photos": tagged}
             type_hints = phototypes.hints(types, typed)
+            # Now the answered photos' types are known: a habitat-only answer asks for photos too.
+            answered = [(p.get("photo_type") or {}).get("type") for p in out["per_photo"]]
+            out["photo_request"] = photoadvice.photo_request(out.get("photos"), out["ranks"], answered)
+            out["hints"] = photoadvice.without_repeat(out["hints"], out["photo_request"])
         if gate is None:
             out["hints"] = type_hints + out["hints"]
             out["gate"] = None
@@ -515,6 +522,8 @@ class Identifier:
             "confidence_note": self.confidence_note(),
             "prior": {"applied": False, "method": self.method},
             "photo_only_top": {},
+            # Not a fungus: the gate's own message says what to photograph instead.
+            "photo_request": None,
         }
 
     def identify_vectors_ungated(self, query: np.ndarray, top_k: int = 5,
@@ -591,23 +600,23 @@ class Identifier:
             scores = self._species_scores(query, context)
             per_photo = (np.stack([self._species_scores(query[i:i + 1], context)
                                    for i in range(n_q)]) if n_q > 1 else scores[None, :])
-        ranks = self._ranks(scores, top_k, higher=higher_ranks)
+        ranks = self._ranks(scores, top_k, higher=higher_ranks, n_photos=n_q)
         if deep is not None:
             # The same scores ranked DEEP_RANKS deep, names and confidences only (`deep`).
-            longer = ranks if top_k >= DEEP_RANKS else self._ranks(scores, DEEP_RANKS)
+            longer = ranks if top_k >= DEEP_RANKS else self._ranks(scores, DEEP_RANKS, n_photos=n_q)
             deep.append({rank: [{"name": c["name"], "confidence": c["confidence"]}
                                 for c in longer[rank][:DEEP_RANKS]] for rank in RANKS})
         applied = shift is not None if hasattr(self.model, "place_shift") else False
         # Where the place and date changed the top answer, what the photos alone said.
         photo_only_top = {}
         if applied:
-            alone = self._ranks(photo_only, 1)
+            alone = self._ranks(photo_only, 1, n_photos=n_q)
             photo_only_top = {rank: alone[rank][0]["name"] for rank in RANKS
                               if alone[rank] and ranks[rank]
                               and alone[rank][0]["name"] != ranks[rank][0]["name"]}
         cue_tables = self._cue_tables(context)
         self._add_place_cue({rank: ranks[rank] for rank in RANKS}, cue_tables)
-        likely_sets = self._likely(scores)
+        likely_sets = self._likely(scores, n_q)
         self._add_place_cue({rank: s["names"] for rank, s in likely_sets.items()}, cue_tables)
         # Records are ranked by the same rule as species: for each of your photos,
         # its best match among the record's photos, averaged over your photos.
@@ -620,7 +629,8 @@ class Identifier:
         top = {rank: (ranks[rank][0]["name"] if ranks[rank] else None) for rank in RANKS}
         photos = []
         for i in range(n_q):
-            own = self._ranks(per_photo[i], top_k, with_position_of=top, higher=higher_ranks)
+            own = self._ranks(per_photo[i], top_k, with_position_of=top, higher=higher_ranks,
+                              n_photos=1)
             self._add_place_cue({rank: own[rank]["candidates"] for rank in RANKS}, cue_tables)
             photos.append({
                 "photo": i,
@@ -638,7 +648,10 @@ class Identifier:
             "likely": likely_sets,
             "specimens": self._specimens(picks, infos, may_show),
             "per_photo": photos,
-            "hints": improvement_hints(n_q, ranks, self.index.ref_count.get(top_species, 0)),
+            "photo_request": photoadvice.photo_request(n_q, ranks),
+            "hints": photoadvice.without_repeat(
+                improvement_hints(n_q, ranks, self.index.ref_count.get(top_species, 0)),
+                photoadvice.photo_request(n_q, ranks)),
             "species_url": (ORG_SPECIES_URL + quote(top_species)) if top_species else None,
             "calibration": self.calibration,
             "confidence_note": self.confidence_note(),
@@ -666,7 +679,7 @@ class Identifier:
         return self.model.species_scores(query)
 
     def _ranks(self, scores: np.ndarray, top_k: int, with_position_of: dict | None = None,
-               higher: bool = False) -> dict:
+               higher: bool = False, n_photos: int | None = None) -> dict:
         """Top candidates at every rank. With `with_position_of` ({rank: name}), each rank
         is {"candidates": [...], "position_of": where that name places here, 1-based}.
         `higher` adds order, class and phylum after family (no position_of there)."""
@@ -678,6 +691,7 @@ class Identifier:
             finite = np.isfinite(rs)
             conf = np.zeros_like(rs, dtype=np.float64)
             conf[finite] = softmax_confidence(rs[finite], self.temperature(rank))
+            conf = self._thin_adjusted(rank, conf, n_photos)
             order = np.argsort(-np.where(finite, rs, -np.inf))[:top_k]
             candidates = [{"name": names[i], "score": round(float(rs[i]), 4),
                            "confidence": round(float(conf[i]), 4),
@@ -697,7 +711,7 @@ class Identifier:
                                else {"candidates": candidates, "position_of": None})
         return ranks
 
-    def _likely(self, scores: np.ndarray) -> dict:
+    def _likely(self, scores: np.ndarray, n_photos: int | None = None) -> dict:
         """Each rank's likely set (likely.py): the names at or above the rank's fitted
         probability floor (and the top one), which held the right name about `coverage` of
         the time on calibration records held back from the fit. Ranks without a fitted set (no comparison
@@ -712,6 +726,9 @@ class Identifier:
             probs = likely.probabilities(rank_scores(scores, self.index, rank),
                                          self.temperature(rank))
             chosen, capped = likely.likely_set(probs, fit["floor"])
+            # The set is chosen on the chances it was fitted on; the chance shown beside each
+            # name is the one the ranking shows (thinref.py).
+            probs = self._thin_adjusted(rank, probs, n_photos)
             out[rank] = {
                 # How often such a set held the truth on records it was not fitted on
                 # (likely.stated_coverage): what was achieved, never the target alone.
@@ -723,6 +740,20 @@ class Identifier:
                 "capped": capped,
             }
         return out
+
+    def _thin_adjusted(self, rank: str, conf: np.ndarray, n_photos: int | None = None) -> np.ndarray:
+        """A rank's chances as far as each name's references carry them (thinref.py):
+        species only, the single-reference cap, the fitted reference-band factors and the
+        fitted photo-count factor for an answer from `n_photos` photos."""
+        if rank != "species":
+            return conf
+        refs = getattr(self, "_species_refs", None)
+        names = self.index.labels[rank]
+        if refs is None or len(refs) != len(names):
+            counts = self.rank_counts[rank]
+            refs = self._species_refs = np.array([counts.get(n, 0) for n in names], dtype=np.int64)
+        return thinref.adjust(conf, refs, thinref.factors(self.calibration, rank),
+                              thinref.photo_factor(self.calibration, n_photos, rank))
 
     @staticmethod
     def _position(name: str | None, names: list[str], rs: np.ndarray, finite: np.ndarray,

@@ -534,6 +534,10 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
     # Likely sets (likely.py) are fitted after the temperature, from each scored record's
     # compact row (its top scores, normalisers and true position; not its full row).
     kept = {rank: [] for rank in RANKS}
+    # The reference-band factors (thinref.py), fitted after the species temperature from each
+    # scored record's top species: its reference records, top score, normalisers, right first.
+    depth_rows: list[tuple] = []
+    photo_counts: list[int] = []             # photos answered per depth row, for fit_photos
     equiv = {"species": Counter(), "genus": Counter()}
     # The standard table's s.l. and complex rows at top 1/3/5/10: a level is hit at k when
     # any of the top k answers matches the truth at that level (or more strictly).
@@ -572,6 +576,10 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
                 top = name_equiv.collapse(top_labels(rs, names[rank], 4 * deepest),
                                           answer_key)[:deepest]
                 pos = name_equiv.first_credited(top, t, answer_key)
+                if cred and top:
+                    depth_rows.append((index.ref_count.get(top[0], 0), float(np.max(rs)), lse,
+                                       pos == 0))
+                    photo_counts.append(len(rows))
             else:
                 top = top_labels(rs, names[rank], deepest)
                 pos = top.index(t) if t in top else None
@@ -659,6 +667,17 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
                "nll": round(float(nll[rank].min() / n_cal[rank]), 4),
                "credit": credit_rule(rank, answer_key, answer_taxonomy)}
         for rank in RANKS if n_cal[rank]}
+    if depth_rows and "species" in out["calibration"]:
+        from . import thinref
+        ti = int(np.argmin(nll["species"]))
+        t_ = float(T_GRID[ti])
+        out["calibration"]["species"]["depth"] = thinref.fit_depth(
+            (refs, float(np.exp(best / t_ - lse_[ti])), right)
+            for refs, best, lse_, right in depth_rows)
+        out["calibration"]["species"]["photos"] = thinref.fit_photos(
+            (n, float(np.exp(best / t_ - lse_[ti])), right)
+            for n, (_, best, lse_, right) in zip(photo_counts, depth_rows))
+        depth_rows = []
     for rank, cal in out["calibration"].items():
         if kept[rank]:
             ti = int(np.argmin(nll[rank]))
@@ -756,7 +775,11 @@ def latest_calibration(conn: sqlite3.Connection, backbone: str, method: str) -> 
     out = {"run_id": row[0], "comparison_id": row[1],
            "temperatures": {rank: c["temperature"] for rank, c in cal.items()},
            "n": {rank: c["n"] for rank, c in cal.items()},
-           "sets": {rank: c["sets"] for rank, c in cal.items() if c.get("sets")}}
+           "sets": {rank: c["sets"] for rank, c in cal.items() if c.get("sets")},
+           # The reference-band factors (thinref.py), where the comparison fitted them.
+           "depth": {rank: c["depth"] for rank, c in cal.items() if c.get("depth")},
+           # The photo-count factors (thinref.py), where the comparison fitted them.
+           "photos": {rank: c["photos"] for rank, c in cal.items() if c.get("photos")}}
     copied = report.get("calibration_copy")        # calcopy.py: another model's, copied
     if isinstance(copied, dict):
         out["copied"] = {k: copied.get(k) for k in ("from_backbone", "copied_at", "note")}

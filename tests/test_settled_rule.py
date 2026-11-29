@@ -25,6 +25,12 @@ def as_result(case: dict) -> dict:
            "gate": {"verdict": "fungus"}}
     if case.get("likely"):
         out["likely"] = {rank: {"names": names(pairs)} for rank, pairs in case["likely"].items()}
+    if case.get("photos") is not None:
+        out["photos"] = case["photos"]
+    for rank in case.get("far") or []:
+        for names_ in (out["ranks"].get(rank), (out.get("likely", {}).get(rank) or {}).get("names")):
+            if names_:
+                names_[0]["place"] = {"far_from_known": True}
     return out
 
 
@@ -76,7 +82,7 @@ def test_the_models_doc_states_the_rule_and_keeps_confident_at():
     [model] = apiv1.models_doc({"name": "MycoMap Vision"}, {}, {}, {})["models"]
     assert model["confident_at"] == 0.70
     assert model["confident_rule"] == {"species": {"outright": 0.7, "min": 0.5,
-                                                   "runner_up_below": 0.2},
+                                                   "runner_up_below": 0.2, "one_photo": 0.9},
                                        "genus": 0.7, "family": 0.7}
 
 
@@ -88,3 +94,4 @@ def test_the_website_holds_the_same_numbers():
     assert const("SETTLED") == settled.SETTLED_AT
     assert const("SPECIES_SETTLED_MIN") == settled.SPECIES_SETTLED_MIN
     assert const("SPECIES_RUNNER_UP_MAX") == settled.SPECIES_RUNNER_UP_MAX
+    assert const("ONE_PHOTO_SPECIES_MIN") == settled.ONE_PHOTO_SPECIES_MIN

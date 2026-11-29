@@ -171,6 +171,9 @@ export interface IdentifyResult {
   /** Only in a signed-in person's own answer; `specimens` then leaves their records out. */
   yours?: Yours;
   per_photo: PhotoResult[];
+  /** Ask for more photos before anything else (photoadvice.py; Steve, 2026-11-29): one photo
+   *  with no species at 90% or more, or only habitat photos. Missing from older answers. */
+  photo_request?: { why: "one_photo" | "habitat_only"; text: string } | null;
   hints: string[];
   species_url: string | null;
   confidence_note: string;

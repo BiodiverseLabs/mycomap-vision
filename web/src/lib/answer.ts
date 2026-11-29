@@ -14,6 +14,8 @@ export const SETTLED = 0.7;
 export const SPECIES_SETTLED_MIN = 0.5;
 /** ...when the runner-up species is below this. */
 export const SPECIES_RUNNER_UP_MAX = 0.2;
+/** From one photo a species is settled only at this (Steve, 2026-11-29; settled.py). */
+export const ONE_PHOTO_SPECIES_MIN = 0.9;
 
 /**
  * Whether a rank's top name is settled: the one rule behind the headline. The server holds
@@ -21,7 +23,8 @@ export const SPECIES_RUNNER_UP_MAX = 0.2;
  * settled" hint; tests/data/settled_rule_cases.json is the case table both are tested on.
  * `runnerUp`: the best other name's chance at that rank, null when there is none.
  */
-export function isSettled(rank: Rank, top: number | null, runnerUp: number | null): boolean {
+export function isSettled(rank: Rank, top: number | null, runnerUp: number | null, photos?: number | null): boolean {
+  if (rank === "species" && photos === 1 && top != null) return top >= ONE_PHOTO_SPECIES_MIN;
   if (top == null) return false;
   if (top >= SETTLED) return true;
   return rank === "species" && top >= SPECIES_SETTLED_MIN && (runnerUp == null || runnerUp < SPECIES_RUNNER_UP_MAX);
@@ -56,7 +59,7 @@ export interface Answer {
   inPlay: { rank: Rank; names: Named[]; more: number } | null;
 }
 
-type Result = Pick<IdentifyResult, "ranks" | "likely">;
+type Result = Pick<IdentifyResult, "ranks" | "likely"> & { photos?: number };
 
 /** The top name at a rank: from its likely list when there is one, else the ranking. */
 function top(r: Result, rank: Rank): Named | null {
@@ -98,7 +101,10 @@ export function answerFor(r: Result, gate: { notFungus: boolean; withheld: boole
   }
   const tops = FINEST_FIRST.map((rank) => top(r, rank));
   if (!tops.some(Boolean)) return null;
-  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, runnerUp(r, t.rank, t.name)));
+  // A species far from every DNA record of it is never the headline (Steve, 2026-11-29; the
+  // API's answer follows the same rule: apiv1.mark_confident).
+  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, runnerUp(r, t.rank, t.name), r.photos)
+    && !(t.rank === "species" && t.place?.far_from_known === true));
   const headline = at >= 0 ? tops[at] : null;
   const headlineRank = headline?.rank;
   const above = RANKS.filter((rank) => !headlineRank || RANKS.indexOf(rank) < RANKS.indexOf(headlineRank))
