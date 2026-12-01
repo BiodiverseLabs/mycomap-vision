@@ -1,9 +1,9 @@
 """The context panel under a run's answer (find_context.py; Steve, 2026-11-29, layout B):
 mycomap.org is asked, server to server, which number DNA-validated record the find would be
-for its top species and runner-up, and, for the run's owner only, the collection
-recommendation. Only the run's 0.1-degree place, the two species names, the photo count and
-Vision's own top names go; the owner's id only when the owner is looking. Off by default;
-a failure shows no panel."""
+for its top species and runner-up, and the collection recommendation, which everyone who can
+see the run sees (Steve, 2026-11-30). Only the run's 0.1-degree place, the two species names,
+the photo count, Vision's own top names and the run owner's id go; never the id of whoever is
+looking. Off by default; a failure shows no panel."""
 
 import json
 
@@ -72,28 +72,26 @@ def test_a_run_s_panel_sends_only_the_tenth_degree_place_the_names_and_the_photo
     res = person(app, "user-2").get(f"/api/runs/{rid}/context")   # mode "all": signed in to look
     assert res.status_code == 200, res.text
     assert res.json()["records"][0]["state"] == {"name": "Ohio", "rank": 4}
-    assert res.json()["importance"] is None
     sent = org.calls[0]
     assert (sent["latitude"], sent["longitude"]) == (40.1, -83.0)
     assert sent["photoCount"] == 2
-    assert "org_user_id" not in sent, "never the owner's id when someone else looks"
+    assert sent["org_user_id"] == "user-1", "the run owner's id, whoever is looking"
     raw = json.dumps(sent)
-    assert "2026-10-11" not in raw and "40.12345" not in raw and "user-1" not in raw
-    assert set(sent) == {"latitude", "longitude", "names", "photoCount", "vision"}
+    assert "2026-10-11" not in raw and "40.12345" not in raw and "user-2" not in raw
+    assert set(sent) == {"latitude", "longitude", "names", "photoCount", "vision", "org_user_id"}
     assert all(len(n.split()) >= 2 for n in sent["names"]) and len(sent["names"]) <= 2
 
 
-def test_the_owner_signed_in_gets_the_recommendation_and_nobody_else_does(conn, tmp_path):
+def test_everyone_who_can_see_the_run_gets_the_recommendation_not_only_its_owner(conn, tmp_path):
     org = FakeOrg()
     app = site(conn, tmp_path, org)
     owner = person(app, "user-1")
     rid = identify(owner, photos=TWO, lat="40.1", lng="-83.0").json()["run"]["id"]
-    mine = owner.get(f"/api/runs/{rid}/context").json()
-    assert mine["importance"]["level"] == "high"
-    assert org.calls[-1]["org_user_id"] == "user-1"
     other = person(app, "user-2").get(f"/api/runs/{rid}/context").json()
-    assert other["importance"] is None
-    assert "org_user_id" not in org.calls[-1]
+    assert other["importance"]["level"] == "high"
+    mine = owner.get(f"/api/runs/{rid}/context").json()
+    assert mine == other, "the owner sees the same panel as anyone else"
+    assert len(org.calls) == 1, "one answer kept per run, not per viewer"
 
 
 def test_no_place_asks_nothing_and_shows_no_panel(conn, tmp_path):
@@ -153,18 +151,26 @@ def test_not_a_fungus_or_no_place_asks_nothing():
     assert fc.request_body(nowhere, None) is None
 
 
-def test_answers_are_kept_a_while_per_run_and_viewer():
+def test_answers_are_kept_a_while_per_run():
     org = FakeOrg()
     now = [0.0]
     finder = fc.FindContext(org, note=lambda s: None, clock=lambda: now[0])
-    finder.for_run("r1", RUN, False)
-    finder.for_run("r1", RUN, False)
+    assert finder.for_run("r1", RUN)["importance"]["level"] == "high"
+    finder.for_run("r1", RUN)
     assert len(org.calls) == 1
-    assert finder.for_run("r1", RUN, True)["importance"]["level"] == "high"
-    assert len(org.calls) == 2, "the owner's view is kept apart from everyone else's"
+    assert org.calls[0]["org_user_id"] == "u-9"
+    finder.for_run("r2", RUN)
+    assert len(org.calls) == 2, "each run is asked for on its own"
     now[0] = fc.KEEP_SECONDS + 1
-    finder.for_run("r1", RUN, False)
+    finder.for_run("r1", RUN)
     assert len(org.calls) == 3
+
+
+def test_a_run_without_an_owner_sends_no_id_and_gets_no_recommendation():
+    org = FakeOrg()
+    ownerless = {k: v for k, v in RUN.items() if k != "owner"}
+    got = fc.FindContext(org, note=lambda s: None).for_run("r1", ownerless)
+    assert "org_user_id" not in org.calls[0] and got["importance"] is None
 
 
 def test_records_without_any_number_are_left_out():

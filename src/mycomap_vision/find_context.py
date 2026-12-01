@@ -1,17 +1,19 @@
 """What a find would add, for the context panel under a run's answer (Steve, 2026-11-29,
 layout B): for the top species and the runner-up, which number DNA-validated MycoMap record
 the find would be in its county, state, country and continent (the find page's record
-chips); and, for the run's owner looking at it, mycomap.org's collection recommendation.
+chips); and mycomap.org's collection recommendation, shown to anyone who can see the run
+(Steve, 2026-11-30; it was the owner's alone at first).
 
 mycomap.org works both out (`POST /api/vision/find-context`, its Vision key). This module
 only asks, server to server, and sends no more than the panel needs: the run's place as
 the page already shows it (rounded to 0.1 degree), the two species names, the photo count,
-Vision's own top names and chances, and the owner's mycomap.org id only when the person
-looking is the owner. Never a photo, a date, or anyone else's id.
+Vision's own top names and chances, and the run owner's mycomap.org id (mycomap.org makes
+the recommendation only when it is named). Never a photo, a date, or the id of whoever is
+looking.
 
 Off unless MV_FIND_CONTEXT is set. A failure shows no panel; it is never an error for the
-person. Answers are kept a few minutes per run and viewer (owner or not), since the numbers
-change only with mycomap.org's nightly build.
+person. Answers are kept a few minutes per run, since the numbers change only with
+mycomap.org's nightly build.
 """
 from __future__ import annotations
 
@@ -97,7 +99,7 @@ def org_poster(base_url: str, key: str, timeout: float = TIMEOUT) -> Post:
 
 def shown(answer: dict) -> dict:
     """The panel's part of mycomap.org's answer: records with at least one number, and the
-    recommendation as it came (only ever there for the owner)."""
+    recommendation as it came."""
     records = []
     for r in answer.get("records") or []:
         if not isinstance(r, dict) or not r.get("taxon"):
@@ -115,7 +117,7 @@ class FindContext:
     def __init__(self, post: Post, note: Callable[[str], None] = print,
                  clock: Callable[[], float] = time.monotonic):
         self.post, self.note, self.clock = post, note, clock
-        self.kept: dict[tuple[str, bool], tuple[float, dict]] = {}
+        self.kept: dict[str, tuple[float, dict]] = {}
         self.lock = threading.Lock()
 
     @classmethod
@@ -131,14 +133,13 @@ class FindContext:
             return None
         return cls(org_poster(base_url, key), note=note)
 
-    def for_run(self, rid: str, run: dict, mine: bool) -> dict | None:
-        """The panel for one run as `mine` (its owner looking) or anyone else sees it; None
-        when there is nothing to show or mycomap.org could not answer."""
-        owner = (run.get("owner") or {}).get("id") if mine else None
-        body = request_body(run, owner)
+    def for_run(self, rid: str, run: dict) -> dict | None:
+        """The panel for one run, the same for everyone who looks; None when there is
+        nothing to show or mycomap.org could not answer."""
+        body = request_body(run, (run.get("owner") or {}).get("id"))
         if body is None:
             return None
-        key = (rid, bool(owner))
+        key = rid
         now = self.clock()
         with self.lock:
             hit = self.kept.get(key)

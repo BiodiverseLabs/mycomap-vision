@@ -53,7 +53,7 @@ test("the panel shows the top species and the runner-up apart, and hides with no
   const got = panelParts(view, "Russula sp. 'CA23'");
   assert.equal(got?.top?.taxon, "Russula sp. 'CA23'");
   assert.equal(got?.runnerUp?.taxon, "Lactarius sp. 'OR01'");
-  assert.equal(got?.importance, null, "no recommendation for anyone but the owner");
+  assert.equal(got?.importance, null, "none sent: no recommendation card");
   // The top species has no numbers: only the runner-up's line.
   const onlyRunner = panelParts({ records: [OR01], importance: null }, "Russula sp. 'CA23'");
   assert.equal(onlyRunner?.top, null);
