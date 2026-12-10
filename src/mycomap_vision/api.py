@@ -2761,6 +2761,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 finally:
                     own.close()
             start_background("licences", 3600, refresh_licences, note)
+        # mycomap.org's synonym list for the "mycomap" scoring column (org_synonymy.py):
+        # every MV_SYNONYMY_FETCH_HOURS (6; 0 turns it off) into <release root>/state/, the
+        # file `mv compare --synonymy` reads. Only on a box with .org's address set; one
+        # public GET, the held snapshot kept whenever the answer is unusable.
+        from . import org_synonymy
+        synonymy_hours = org_synonymy.schedule_hours(
+            _setting_number("MV_SYNONYMY_FETCH_HOURS"), base_url, config.RELEASE_ROOT)
+        if synonymy_hours:
+            def fetch_synonymy():
+                note(f"[synonymy] {org_synonymy.summary(org_synonymy.fetch(base_url=base_url))}")
+            start_background("mycomap synonymy", synonymy_hours * 3600, fetch_synonymy, note)
 
     # Use reported to mycomap.org (quotas.py): running totals every MV_USAGE_REPORT_SECONDS
     # (300), so a failed report is simply sent again next time.

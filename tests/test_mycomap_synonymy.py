@@ -356,3 +356,67 @@ def test_mv_fetch_synonymy_reports_what_folds(tmp_path, monkeypatch, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["kept"] == "new" and out["one_to_one"]["usable"] == 3
     assert out["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_a_refetch_of_the_same_names_leaves_the_snapshot_and_its_sha256_alone(tmp_path):
+    # Reports cite the file's sha256: a scheduled fetch must not change it while .org's list
+    # is the same, even though .org stamps every answer with a new generatedAt.
+    path = tmp_path / org_synonymy.FILE
+    org_synonymy.fetch(path, base_url="https://org.test", http=FakeHttp(Answer(body=EXPORT)),
+                       now=NOW)
+    held = path.read_bytes()
+    later = {**EXPORT, "generatedAt": "2026-12-10T06:00:00.000Z"}
+    out = org_synonymy.fetch(path, base_url="https://org.test", http=FakeHttp(Answer(body=later)))
+    assert out["kept"] == "same" and out["names"] == 7
+    assert path.read_bytes() == held
+    changed = {**EXPORT, "names": EXPORT["names"][:-1]}
+    out = org_synonymy.fetch(path, base_url="https://org.test",
+                             http=FakeHttp(Answer(body=changed)))
+    assert out["kept"] == "new" and path.read_bytes() != held
+
+
+@pytest.mark.parametrize("setting, base_url, root, hours", [
+    (None, "https://mycomap.org", "/srv/vision", 6.0),        # the box, default
+    (12.0, "https://mycomap.org", "/srv/vision", 12.0),
+    (0.0, "https://mycomap.org", "/srv/vision", None),        # turned off
+    (-1.0, "https://mycomap.org", "/srv/vision", None),
+    (None, None, "/srv/vision", None),                        # no .org address: never asks
+    (None, "https://mycomap.org", None, None),                # a laptop: no release root
+])
+def test_the_scheduled_fetch_runs_only_on_a_box_with_orgs_address(setting, base_url, root, hours):
+    assert org_synonymy.schedule_hours(setting, base_url, root) == hours
+
+
+def test_the_served_api_fetches_the_synonym_list_on_a_schedule_on_the_box(tmp_path, monkeypatch):
+    from mycomap_vision import api, config
+    monkeypatch.setenv("MV_ORG_BASE_URL", "https://org.example")
+    monkeypatch.setenv("MV_ORG_VISION_KEY", "k" * 64)
+    monkeypatch.delenv("MV_LICENSE_REFRESH_HOURS", raising=False)
+    monkeypatch.delenv("MV_SYNONYMY_FETCH_HOURS", raising=False)
+    started = []
+    monkeypatch.setattr(api, "start_background",
+                        lambda name, every, *a, **k: started.append((name, every)))
+    monkeypatch.setattr(config, "RELEASE_ROOT", None)
+    api.create_app(tmp_path / "m.sqlite", web_dist=None, note=lambda m: None)
+    assert "mycomap synonymy" not in [n for n, _ in started]          # a laptop never asks
+    started.clear()
+    monkeypatch.setattr(config, "RELEASE_ROOT", tmp_path / "root")
+    api.create_app(tmp_path / "m.sqlite", web_dist=None, note=lambda m: None)
+    assert ("mycomap synonymy", 6 * 3600) in started
+    started.clear()
+    monkeypatch.setenv("MV_SYNONYMY_FETCH_HOURS", "0")
+    api.create_app(tmp_path / "m.sqlite", web_dist=None, note=lambda m: None)
+    assert "mycomap synonymy" not in [n for n, _ in started]
+
+
+@pytest.mark.parametrize("result, line", [
+    ({"kept": "new", "names": 1212, "generatedAt": "2026-12-10T00:00:00Z"},
+     "new snapshot, 1,212 names (generated 2026-12-10T00:00:00Z)"),
+    ({"kept": "same", "names": 1212}, "unchanged, 1,212 names"),
+    ({"kept": "held", "reason": "mycomap.org answered HTTP 404"},
+     "kept the held snapshot: mycomap.org answered HTTP 404"),
+    ({"kept": "none", "reason": "read failed: ConnectionError"},
+     "kept nothing: read failed: ConnectionError"),
+])
+def test_each_scheduled_fetch_logs_one_plain_line(result, line):
+    assert org_synonymy.summary(result) == line

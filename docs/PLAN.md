@@ -1279,7 +1279,10 @@ a run's report as `name_equivalence`, marked `beta`.
   folds. Every writing of the earlier name .org knows is matched. `mv fetch-synonymy`
   keeps the list in `<release root>/state/mycomap-synonymy.json` (beside the manifest on
   a laptop), keeping the held one when a read fails or lists under half its names; a
-  report cites its file, sha256, generatedAt and fetchedAt (`synonymy`).
+  report cites its file, sha256, generatedAt and fetchedAt (`synonymy`). On the box the
+  served API also fetches it at start and every `MV_SYNONYMY_FETCH_HOURS` (6; 0 turns it
+  off), only with `MV_ORG_BASE_URL` set; a fetch that finds the same names leaves the file,
+  and so its sha256, untouched.
 
 On the benchmark session's audit (99 species-level held-out records, nearest top-1):
 species strict 40.4%, s.l. 40.4%, complex 43.4%; genus strict 77.0%, s.l. 80.0%.

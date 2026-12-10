@@ -56,23 +56,32 @@ def problem(body) -> str | None:
     return None
 
 
-def held_count(path: Path) -> int | None:
-    """How many names the held snapshot lists; None when there is none (or it is unreadable)."""
+def held_names(path: Path) -> list | None:
+    """The held snapshot's names list; None when there is none (or it is unreadable)."""
     try:
         body = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return None if problem(body) else len(body["names"])
+    return None if problem(body) else body["names"]
+
+
+def held_count(path: Path) -> int | None:
+    """How many names the held snapshot lists; None when there is none (or it is unreadable)."""
+    names = held_names(path)
+    return None if names is None else len(names)
 
 
 def fetch(path: Path | None = None, base_url: str | None = None, http=None,
           timeout: float = TIMEOUT, now: datetime | None = None) -> dict:
-    """Fetch the export into `path` (default_path). {"kept": "new" | "held" | "none",
-    "path", "url", "names", "held_names", "reason"?}: "held" keeps the earlier snapshot,
-    "none" means there is none yet. `http`: a requests.Session or a fake with .get."""
+    """Fetch the export into `path` (default_path). {"kept": "new" | "same" | "held" |
+    "none", "path", "url", "names", "held_names", "reason"?}: "same" leaves the held snapshot
+    untouched because .org lists the same names (so its sha256, which reports cite, changes
+    only when the list does), "held" keeps the earlier snapshot, "none" means there is none
+    yet. `http`: a requests.Session or a fake with .get."""
     path = Path(path or default_path())
     where = url(base_url)
-    held = held_count(path)
+    held_list = held_names(path)
+    held = None if held_list is None else len(held_list)
     out = {"path": str(path), "url": where, "held_names": held}
 
     def keep(reason: str) -> dict:
@@ -97,6 +106,8 @@ def fetch(path: Path | None = None, base_url: str | None = None, http=None,
     n = len(body["names"])
     if held is not None and n < held / 2:
         return keep(f"the answer lists {n:,} names, under half the {held:,} held")
+    if held_list is not None and body["names"] == held_list:
+        return {**out, "kept": "same", "names": n, "generatedAt": body.get("generatedAt")}
     fetched = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds").replace(
         "+00:00", "Z")
     doc = {"fetchedAt": fetched, "url": where, **{k: v for k, v in body.items()
@@ -114,3 +125,26 @@ def fetch(path: Path | None = None, base_url: str | None = None, http=None,
         return keep(f"could not write {path.name}: {e}"[:300])
     return {**out, "kept": "new", "names": n, "generatedAt": body.get("generatedAt"),
             "fetchedAt": fetched}
+
+
+DEFAULT_EVERY_HOURS = 6.0
+
+
+def schedule_hours(setting: float | None, base_url: str | None, release_root) -> float | None:
+    """How often the served API fetches the list (`MV_SYNONYMY_FETCH_HOURS`, default 6), or
+    None: only on a box (a release root, so the file lands in its state/) with mycomap.org's
+    address set, so a test or a laptop never asks .org; 0 or less turns it off."""
+    hours = DEFAULT_EVERY_HOURS if setting is None else float(setting)
+    if hours <= 0 or not base_url or not release_root:
+        return None
+    return hours
+
+
+def summary(result: dict) -> str:
+    """One log line for a scheduled fetch."""
+    kept, names = result.get("kept"), result.get("names")
+    if kept == "new":
+        return f"new snapshot, {names:,} names (generated {result.get('generatedAt')})"
+    if kept == "same":
+        return f"unchanged, {names:,} names"
+    return f"kept {'the held snapshot' if kept == 'held' else 'nothing'}: {result.get('reason')}"
