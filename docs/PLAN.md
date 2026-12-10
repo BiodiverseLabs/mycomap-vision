@@ -1232,7 +1232,7 @@ a non-burstable compute instance.
 ## Name equivalence for scoring (beta, 2026-10-09)
 
 Scoring only, never training labels. `name_equiv.py` gives every scorer the same three
-readings of "the species answer was right" and two of "the genus was right"; strict is
+(four with mycomap.org's synonymy, below) readings of "the species answer was right" and two of "the genus was right"; strict is
 the scoreboard's own top-1, and the others are extra columns beside it, never in its
 place. `mv compare --name-scores` (or `evaluate(..., name_scores=True)`) adds them to
 a run's report as `name_equivalence`, marked `beta`.
@@ -1266,6 +1266,20 @@ a run's report as `name_equivalence`, marked `beta`.
   joins anything. Complex counts whichever side is the code, answer or truth. Steve:
   "we'll have to think about this more, but make a beta".
 - **genus strict / s.l.**: the same genus / genera of one group.
+- **mycomap** (Steve, 2026-12-09; only with `--synonymy FILE`): strict, or both sides one
+  taxon by mycomap.org's synonym list (`GET /api/species/synonymy`), each side read as the
+  current name .org files its records under when it is an earlier name there
+  ('Truncospora ohiensis' answers a record labelled 'Perenniporia ohiensis'). A scoring
+  column only: training labels, the label vocabulary, frozen releases, the errata and
+  every other column's numbers stay exactly as they are; without `--synonymy` a report is
+  byte for byte as before. An earlier name folds one-to-one at species level only
+  (`name_equiv.Synonymy`): all its current names share one answer key (a split is left
+  as it is), neither side is a bare genus, a variety, subspecies or form never folds (its
+  answer key is its parent species), and a key .org still uses as a current name never
+  folds. Every writing of the earlier name .org knows is matched. `mv fetch-synonymy`
+  keeps the list in `<release root>/state/mycomap-synonymy.json` (beside the manifest on
+  a laptop), keeping the held one when a read fails or lists under half its names; a
+  report cites its file, sha256, generatedAt and fetchedAt (`synonymy`).
 
 On the benchmark session's audit (99 species-level held-out records, nearest top-1):
 species strict 40.4%, s.l. 40.4%, complex 43.4%; genus strict 77.0%, s.l. 80.0%.

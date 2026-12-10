@@ -486,13 +486,17 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
              first_photo_only: bool = False, top_k: int = 5, method: str = "nearest",
              fitted=None, sets: bool = True, name_scores: bool = False,
              per_image: bool = False, per_record: bool = False,
-             answer_key: str | None = None, answer_taxonomy=None) -> dict:
+             answer_key: str | None = None, answer_taxonomy=None, synonymy=None) -> dict:
     """Score the test records. `fitted` (from fit_method) skips refitting, which matters
     for the trained methods. With `sets`, each rank's calibration also fits its likely
     set (likely.py): the probability floor for the highest useful coverage up to 90%,
     with that coverage cross-checked on held-back halves. With `name_scores`, the report
     adds `name_equivalence` (name_equiv.py, beta): top-1 species strict / s.l. / complex
-    and genus strict / s.l., next to the strict top-1 it never replaces.
+    and genus strict / s.l., next to the strict top-1 it never replaces. With `synonymy`
+    (name_equiv.Synonymy, mycomap.org's synonym list) as well, species also gets a "mycomap"
+    column (strict, or one taxon by the list) in both tables, counted on its own so no other
+    column moves, and the report cites the snapshot (`synonymy`). Without it the report is
+    exactly as before.
 
     Species macro-F1 (`macro_f1`) is always reported beside top-1: the Picek group's papers
     headline it (metrics.macro_f1). With `per_image`, `per_image` adds top-1 per rank and
@@ -591,12 +595,17 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
             if name_scores and rank in ("species", "genus") and top:
                 match = (name_equiv.species_match if rank == "species"
                          else name_equiv.genus_match)
-                eq = match(top[0], t)
+                eq = (name_equiv.species_match(top[0], t, synonymy=synonymy)
+                      if rank == "species" and synonymy is not None else match(top[0], t))
                 equiv[rank]["n"] += 1
                 for k, v in eq.items():
                     equiv[rank][k] += v
                 levels = EQUIV_LEVELS[rank]
                 first = {lv: None for lv in levels}       # best position hit at each level
+                # mycomap.org synonymy: its own column, outside the chain of levels, so the
+                # s.l. and complex counts never see it
+                own = rank == "species" and synonymy is not None
+                first_mycomap = None
                 for i, answer in enumerate(top[:max(STANDARD_K)]):
                     m = match(answer, t)
                     m["strict"] = (name_equiv.species_credit(answer, t, answer_key)
@@ -604,6 +613,11 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
                     for j, lv in enumerate(levels):
                         if first[lv] is None and any(m[x] for x in levels[:j + 1]):
                             first[lv] = i
+                    if own and first_mycomap is None and (m["strict"]
+                                                          or synonymy.same(answer, t)):
+                        first_mycomap = i
+                if own:
+                    first = {**first, "mycomap": first_mycomap}
                 equiv_k[rank]["n"] += 1
                 for lv, pos in first.items():
                     for k in STANDARD_K:
@@ -649,15 +663,20 @@ def evaluate(vectors: np.ndarray, ref: list[Record], test: list[Record],
         out["name_equivalence"] = {
             "beta": True,
             **{rank: {"n": c["n"], **{k: round(c[k] / c["n"], 4) if c["n"] else None
-                                      for k in (("strict", "sl", "complex") if rank == "species"
-                                                else ("strict", "sl"))}}
+                                      for k in (("strict", "sl", "complex")
+                                                + (("mycomap",) if synonymy is not None else ())
+                                                if rank == "species" else ("strict", "sl"))}}
                for rank, c in equiv.items()}}
         out["standard_equivalence"] = {
             "beta": True, "k": list(STANDARD_K),
             **{rank: {"n": c["n"], **{lv: {f"top{k}": round(c[f"{lv}_top{k}"] / c["n"], 4)
                                            if c["n"] else None for k in STANDARD_K}
-                                      for lv in EQUIV_LEVELS[rank]}}
+                                      for lv in EQUIV_LEVELS[rank]
+                                      + (("mycomap",) if rank == "species"
+                                         and synonymy is not None else ())}}
                for rank, c in equiv_k.items()}}
+        if synonymy is not None:
+            out["synonymy"] = synonymy.cite
     out["macro_f1"] = {"species": _round(metrics.macro_f1(*zip(*predicted)) if predicted
                                          else None), "n": len(predicted)}
     if per_image:
@@ -925,8 +944,11 @@ def compare(conn: sqlite3.Connection, backbones: list[str], methods: list[str] |
             shared: "SharedSet | None" = None, extra: dict | None = None,
             public_reference: bool = False, answer_key: str | None = None,
             answer_taxonomy=None, twin_groups: dict | None = None, twins_cite: dict | None = None,
-            no_twins: bool = False, log=print) -> dict:
+            no_twins: bool = False, synonymy=None, log=print) -> dict:
     """Evaluate every backbone x method on the same records and photos; save to the scoreboard.
+
+    `synonymy` (name_equiv.Synonymy, with `name_scores`): every row's name scores add the
+    species "mycomap" column and cite the snapshot (evaluate); refused without name_scores.
 
     `twin_groups` (twins.read: {observation_id: specimen}) groups MO/iNat cross-posts as one
     specimen for the record-grouped methods (twins.is_grouped), which are refused without it
@@ -950,6 +972,8 @@ def compare(conn: sqlite3.Connection, backbones: list[str], methods: list[str] |
     (shared_records); every row's report says "reference": "public_trainable".
     """
     methods = methods or ["nearest"]
+    if synonymy is not None and not name_scores:
+        raise ValueError("the mycomap.org synonymy column is a name score: add --name-scores")
     from . import twins as twins_mod
     grouped = [m for m in methods if twins_mod.is_grouped(m)]
     if grouped and twin_groups is None and not no_twins:
@@ -1013,7 +1037,8 @@ def compare(conn: sqlite3.Connection, backbones: list[str], methods: list[str] |
                                       if spec is not None else None)
             all_photos = evaluate(vecs, ref_b, test_b, method=m, fitted=fitted,
                                   name_scores=name_scores, sets=sets, per_image=per_image,
-                                  answer_key=answer_key, answer_taxonomy=answer_taxonomy)
+                                  answer_key=answer_key, answer_taxonomy=answer_taxonomy,
+                                  synonymy=synonymy)
             first = evaluate(vecs, ref_b, test_b, method=m, first_photo_only=True, fitted=fitted,
                              sets=False, answer_key=answer_key)
             if into:           # replaced only once its successor is ready to be saved
@@ -1024,6 +1049,7 @@ def compare(conn: sqlite3.Connection, backbones: list[str], methods: list[str] |
                                  row_extra or None))
     return {"comparison_id": comparison_id, "cutoff": shared.cutoff, "test_days": test_days,
             **({"dataset_release": release.cite()} if release is not None else {}),
+            **({"synonymy": synonymy.cite} if synonymy is not None else {}),
             "reference": "public_trainable" if public_reference else "every included photo",
             "reference_records": len(ref), "test_records": len(test),
             "test_multi_photo_share": round(sum(len(r.photo_rows) > 1 for r in test)

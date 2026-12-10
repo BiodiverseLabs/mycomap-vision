@@ -23,6 +23,19 @@ the right genus:
 
     genus strict   the same genus;   genus s.l.   genera of one group.
 
+    mycomap   only when a synonymy snapshot is given (Synonymy; Steve, 2026-12-09): strict,
+              or both sides name one taxon by mycomap.org's synonym list, each side read
+              as the current name .org files its records under when it is an earlier name
+              there ('Perenniporia ohiensis' is 'Truncospora ohiensis'). Its own column
+              beside the others, for scoring only: it never changes strict, s.l. or
+              complex, the training labels, the label vocabulary, a frozen release or the
+              errata. An earlier name folds only one-to-one at species level: every current
+              name it has shares one answer key, neither side is a bare genus (or a
+              variety, subspecies or form, whose key is its parent species), and its key is
+              no name .org still files records under (Synonymy says which entries it left
+              out and why). The snapshot is pinned and cited (Synonymy.cite); org_synonymy
+              fetches it.
+
 The answer key (Steve, 2026-10-18; V2-REQUIREMENTS 3a), applied the same way to every
 comparator (Vision, iNat CV, expert IDs, published models) and to the truth:
 
@@ -42,7 +55,8 @@ published rule) stays available to reproduce earlier numbers.
 
 The API is small on purpose (other scorers call it): species_match, genus_match,
 genus_group, parts, gender_fold, answer_key, species_credit, first_credited, and the
-optional frozen-iNat-taxonomy step: Taxonomy and canonical (a name or a taxon id on either side). Steve, 2026-10-09: "we'll have to think about this
+optional frozen-iNat-taxonomy step: Taxonomy and canonical (a name or a taxon id on either side),
+and the optional mycomap.org synonymy column: Synonymy. Steve, 2026-10-09: "we'll have to think about this
 more, but make a beta"; the stem rule is the part most likely to change (docs/PLAN.md).
 Steve, 2026-10-08: gender endings count as the same name; temporary codes "are just as
 good as names" (about half the records).
@@ -470,10 +484,165 @@ def first_credited(answers, truth, rule: str = ANSWER_KEY,
     return None
 
 
-def species_match(answer, truth, taxonomy: Taxonomy | None = None) -> dict[str, bool]:
+SYNONYMY_RULE = "mycomap-synonymy-2026-12-09"     # the rule Synonymy applies, for reports
+_NOT_GENUS = {"fungi", "fungus", "unknown", "unidentified"}
+
+
+def species_level(name: str) -> bool:
+    """Does the name have a species part (not a bare genus, 'Fungi' or 'Unknown')?"""
+    p = parts(name or "")
+    return bool(p.species_part) and p.genus.lower() not in _NOT_GENUS
+
+
+def below_species(name: str) -> bool:
+    """A variety, subspecies or form, written with a rank word or as a bare trinomial
+    ('Amanita muscaria var. flavivolvata', 'Amanita muscaria flavivolvata'): the names
+    answer_key cuts to their species. A provisional code never is."""
+    n = (name or "").strip()
+    if not n or names.parse_name(n).code:
+        return False
+    if _RANK_WORD.search(n):
+        return True
+    words = n.split()
+    return (len(words) >= 3 and words[1][:1].islower() and words[1].lower() not in _QUALIFIERS
+            and words[2][:1].islower() and words[2].lower() not in _NOT_INFRA
+            and bool(_EPITHET.match(words[2].lower())))
+
+
+class Synonymy:
+    """mycomap.org's synonym list (GET /api/species/synonymy, fetched by org_synonymy), for
+    the "mycomap" scoring column only (Steve, 2026-12-09): an earlier name is read as the
+    current name .org files its records under, so 'Truncospora ohiensis' answers a record
+    labelled 'Perenniporia ohiensis'. Never used for training labels, the label vocabulary,
+    frozen releases or the errata.
+
+    `data`: the export, {"generatedAt", "names": [{"earlierName", "writings"?,
+    "currentNames", ...}]} (.org has already followed chains: A -> B -> C gives C);
+    `cite`: the file, its sha256, generatedAt and fetchedAt, for reports (Synonymy.load
+    fills it in).
+
+    Every writing of an earlier name (`writings`, earlierName when absent) is matched by its
+    answer key, so records in any writing are read the same. An earlier name folds only
+    one-to-one at species level, each left out with its reason in `skipped`:
+
+        not_species_level   the earlier name or a current one has no species part
+        below_species       the earlier name is a variety, subspecies or form: its answer
+                            key is its parent species, which may be a name in use
+        not_one_to_one      its current names have more than one answer key (a split)
+        no_change           its answer key is its current name's (a respelling, a rank
+                            word): nothing to fold
+        key_in_use          its answer key is also a current name on .org, or two entries
+                            send it to different current names: folding would move records
+                            filed under a name in use
+
+    current(name) is the current name an earlier name folds to (None when it does not fold);
+    key(name) the answer key it is scored by; same(answer, truth) whether two names are one
+    taxon by the list."""
+
+    def __init__(self, data: dict, cite: dict | None = None):
+        entries = list((data or {}).get("names") or [])
+        self.cite = {"rule": SYNONYMY_RULE, "generatedAt": (data or {}).get("generatedAt"),
+                     "fetchedAt": (data or {}).get("fetchedAt"), "names": len(entries),
+                     **(cite or {})}
+        in_use: set[str] = set()                # answer keys of every current name
+        for e in entries:
+            in_use |= {answer_key(c) for c in e.get("currentNames") or [] if c}
+        claims: dict[str, set[str]] = {}        # an earlier writing's key -> current keys
+        written: dict[str, str] = {}            # a current key -> the name as .org writes it
+        status: list[tuple[int, str, list[str]]] = []
+        for i, e in enumerate(entries):
+            earlier = (e.get("earlierName") or "").strip()
+            currents = [c.strip() for c in e.get("currentNames") or [] if c and c.strip()]
+            writings = [w.strip() for w in (e.get("writings") or [earlier])
+                        if w and w.strip()] or [earlier]
+            if earlier and earlier not in writings:
+                writings.insert(0, earlier)
+            if not earlier or not currents or not all(species_level(n)
+                                                       for n in [earlier, *currents]):
+                status.append((i, "not_species_level", []))
+                continue
+            ckeys = {answer_key(c) for c in currents}
+            if len(ckeys) > 1:
+                status.append((i, "not_one_to_one", []))
+                continue
+            ckey = ckeys.pop()
+            written.setdefault(ckey, currents[0])
+            keys, below = [], False
+            for w in writings:
+                k = answer_key(w)
+                if not k or k == ckey:
+                    continue
+                if below_species(w):            # its key is its parent species: never folded
+                    below = True
+                    continue
+                claims.setdefault(k, set()).add(ckey)
+                keys.append(k)
+            if not keys:
+                status.append((i, "below_species" if below else "no_change", []))
+                continue
+            status.append((i, "", keys))
+        self.to: dict[str, str] = {k: next(iter(t)) for k, t in claims.items()
+                                   if len(t) == 1 and k not in in_use}
+        self.written = written
+        self.skipped: dict[str, list[str]] = {}
+        self.usable = 0
+        for i, reason, keys in status:
+            if not reason:
+                if any(k in self.to for k in keys):
+                    self.usable += 1
+                    continue
+                reason = "key_in_use"
+            self.skipped.setdefault(reason, []).append(entries[i].get("earlierName") or "")
+        self.cite.update(usable=self.usable,
+                         skipped={r: len(v) for r, v in sorted(self.skipped.items())})
+
+    @classmethod
+    def load(cls, path) -> "Synonymy":
+        """A kept snapshot (org_synonymy.fetch writes one), cited by file name and sha256."""
+        import hashlib
+        body = Path(path).read_bytes()
+        return cls(json.loads(body.decode("utf-8")),
+                   {"file": Path(path).name, "sha256": hashlib.sha256(body).hexdigest()})
+
+    @classmethod
+    def from_dict(cls, data: dict, cite: dict | None = None) -> "Synonymy":
+        return cls(data, cite)
+
+    def current(self, name) -> str | None:
+        """The current name an earlier name folds to, as .org writes it; None otherwise."""
+        k = self.to.get(answer_key(name or "")) if name else None
+        return self.written.get(k) if k else None
+
+    def key(self, name) -> str:
+        """The answer key a name is scored by in the mycomap column: its current name's
+        when it folds, else its own."""
+        k = answer_key(name or "")
+        return self.to.get(k, k)
+
+    def same(self, answer, truth) -> bool:
+        """Are both names one taxon by the list (each read as its current name)?"""
+        if not answer or not truth:
+            return False
+        a = self.key(answer)
+        return bool(a) and a == self.key(truth)
+
+
+def species_match(answer, truth, taxonomy: Taxonomy | None = None,
+                  synonymy: Synonymy | None = None) -> dict[str, bool]:
     """{"strict", "sl", "complex"} for a species answer against the true name. Each
     implies the next (strict -> s.l. -> complex). Strict is the answer key
-    (species_credit); either side may be an iNat taxon id when a taxonomy is given."""
+    (species_credit); either side may be an iNat taxon id when a taxonomy is given.
+    With a `synonymy` (Synonymy), also "mycomap": strict, or both sides one taxon by
+    mycomap.org's synonym list. It never changes the other three."""
+    out = _species_match(answer, truth, taxonomy)
+    if synonymy is not None:
+        if taxonomy is not None and answer not in (None, "") and truth not in (None, ""):
+            answer, truth = taxonomy.name_of(answer), taxonomy.name_of(truth)
+        out["mycomap"] = out["strict"] or synonymy.same(answer, truth)
+    return out
+
+
+def _species_match(answer, truth, taxonomy: Taxonomy | None = None) -> dict[str, bool]:
     if answer in (None, "") or truth in (None, ""):
         return {"strict": False, "sl": False, "complex": False}
     strict = species_credit(answer, truth, taxonomy=taxonomy)
