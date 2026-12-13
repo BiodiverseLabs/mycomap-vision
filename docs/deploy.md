@@ -317,6 +317,7 @@ v2 = `bioclip-2.5-336-ft-20261122-171257`.
 | `MV_ALLOWED_BACKBONES` | which models can be served at all | (required) |
 | `MV_DEFAULT_BACKBONE` | mycomap.org's model and everything that isn't the site or the app: API v1 with the server key or a developer key (identify, by-observation, kept answers, `/api/v1/models`), taxon counts, the nightly advance predictions, Human Feedback re-asks, excluded-photo maps, How it works (`/api/how-good`), the public health's "MycoMap Vision" | the first ready model **by name** (fragile: `bioclip-2-336…` sorts before `bioclip-2.5…`) |
 | `MV_SITE_DEFAULT_BACKBONE` | the site's visitors and the app: the Identify page's first choice, the site's identifications that name no model (uploads and "from a link"), and API v1 with an app token (the app's sessions and identify). An app token may also name it through API v1 | `MV_DEFAULT_BACKBONE`: exactly as before |
+| `MV_HOW_GOOD_BACKBONE` | How it works / Get involved (`/api/how-good`): whose held-out numbers they show. Set to v1's backbone when v2 becomes the default and has no held-out run on the box yet (Steve, 2026-12-13) | `MV_DEFAULT_BACKBONE` |
 | `MV_API_V1_BACKBONES` | which models API v1 answers mycomap.org's server key and developer keys with (an app token also gets `MV_SITE_DEFAULT_BACKBONE`) | the default model only |
 | `MV_PRELOAD` | which models load at startup (`default` is `MV_DEFAULT_BACKBONE`'s) | `default` |
 | `MV_PHOTO_TAGGER` | tagger files, comma list; the **first** drives the nightly photo review and health's `photo_tagger` | no tagging |
