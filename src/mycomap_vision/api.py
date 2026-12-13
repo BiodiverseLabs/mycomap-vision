@@ -442,8 +442,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     them on when MV_INAT_SUGGESTIONS is set (off by default); None or False: off; tests pass
     a Suggestions.
 
-    `find_context`: the context panel's record numbers and, for a run's owner, the
-    collection recommendation, asked of mycomap.org (find_context.py). True turns it on
+    `find_context`: the context panel's record numbers and the collection
+    recommendation, asked of mycomap.org (find_context.py). True turns it on
     when MV_FIND_CONTEXT is set (off by default); None or False: off; tests pass one.
 
     `identify_log`: the append-only log of every answer given or served (identifylog.py),
@@ -2506,16 +2506,14 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     def read_context(request: Request, rid: str):
         """The context panel under a run's answer, to anyone with its link: which number
         DNA-validated MycoMap record the find would be for its top species and runner-up,
-        and, for its owner signed in, the collection recommendation. 404 while the panel
-        is off; 204 when there is nothing to show or mycomap.org could not answer."""
+        and the collection recommendation, the same for everyone (Steve, 2026-11-30). 404
+        while the panel is off; 204 when there is nothing to show or mycomap.org could not
+        answer."""
         read_limit(request)
         if find_context is None:
             raise HTTPException(404, "not here", headers=NOT_INDEXED)
         run = stored_run(rid)
-        who = person(request)
-        owner = (run.get("owner") or {}).get("id")
-        mine = bool(who and owner and str(who.get("sub")) == owner)
-        got = find_context.for_run(rid, run, mine)
+        got = find_context.for_run(rid, run)
         if got is None or (not got["records"] and got["importance"] is None):
             return Response(status_code=204, headers=NOT_INDEXED)
         return JSONResponse(got, headers=NOT_INDEXED)

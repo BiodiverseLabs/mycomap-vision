@@ -1,7 +1,7 @@
 // The context panel under a run's answer (Steve, 2026-11-29, layout B): on the left, which
 // number DNA-validated MycoMap record the find would be for the top species, and how near
-// its known records are; on the right, for the run's owner, the collection recommendation;
-// below, the runner-up's numbers. Shown only when mycomap.org has something to say.
+// its known records are; on the right, the collection recommendation (everyone who can see
+// the run sees it: Steve, 2026-11-30); below, the runner-up's numbers. Shown only when mycomap.org has something to say.
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Award, Camera, Dna, MapPin, Minus } from "lucide-react";
 import { contextApi, type IdentifyResult } from "@/lib/api";
@@ -56,7 +56,6 @@ function Recommendation({ v }: { v: ImportanceView }) {
           <Dna className="h-3.5 w-3.5" aria-hidden />Send it for free DNA sequencing
         </a>
       )}
-      <p className="mt-1.5 text-xs text-muted-foreground">Only you see this.</p>
     </div>
   );
 }

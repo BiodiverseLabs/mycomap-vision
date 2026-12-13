@@ -1,8 +1,8 @@
 /**
  * The context panel under a run's answer (Steve, 2026-11-29, layout B): which number
  * DNA-validated MycoMap record the find would be for its top species and the runner-up, as
- * mycomap.org's find page shows them, and, for the run's owner, mycomap.org's collection
- * recommendation (GET /api/runs/{id}/context, find_context.py). Pure helpers; the panel is
+ * mycomap.org's find page shows them, and mycomap.org's collection recommendation (shown to
+ * everyone who can see the run) (GET /api/runs/{id}/context, find_context.py). Pure helpers; the panel is
  * components/ContextPanel.tsx.
  */
 
@@ -80,7 +80,7 @@ export interface ImportanceView {
 const LABEL = { high: "High", medium: "Medium", low: "Low" } as const;
 export const SHOWN_REASONS = 3;
 
-/** The owner's recommendation as the panel words it (the mobile app's card: "Worth
+/** The recommendation as the panel words it (the mobile app's card: "Worth
  *  collecting?" / "Probably not needed"); null when there is none to show. */
 export function importanceView(imp: ContextImportance | null | undefined): ImportanceView | null {
   if (!imp) return null;
