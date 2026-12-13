@@ -574,6 +574,24 @@ def cmd_twin_groups(args) -> None:
                      indent=2))
 
 
+def cmd_fetch_synonymy(args) -> None:
+    """mycomap.org's synonym list into Vision's state (org_synonymy.py): one GET, the held
+    snapshot kept when the answer is unusable. Never opens the manifest; never fails."""
+    from pathlib import Path
+
+    from . import org_synonymy
+    from .name_equiv import Synonymy
+    result = org_synonymy.fetch(Path(args.out) if args.out else None, base_url=args.base_url)
+    if result["kept"] != "none":
+        try:
+            syn = Synonymy.load(result["path"])
+            result["one_to_one"] = {"usable": syn.usable, **syn.cite["skipped"]}
+            result["sha256"] = syn.cite["sha256"]
+        except (OSError, ValueError) as e:
+            result["one_to_one"] = f"unreadable: {e}"[:300]
+    print(json.dumps(result, indent=2))
+
+
 def cmd_compare(conn, args) -> None:
     """Score several backbones and methods on the same test and reference photos."""
     from . import evaluate, models
@@ -588,12 +606,24 @@ def cmd_compare(conn, args) -> None:
         if rel is None or args.into or args.max_test or args.reference != "all":
             raise SystemExit("--test-release needs --release <its base>; no --into or "
                              "--max-test, no --reference public-trainable (not built for a test release)")
+        if args.synonymy:
+            raise SystemExit("--synonymy is not built for --test-release")
         test_rel = load_release(args.test_release, allow_draft=args.allow_draft)
         result = release_eval.compare_on_test(conn, rel, test_rel, backbones, methods,
                                               name_scores=args.name_scores,
                                               sets=not args.no_sets, per_image=args.per_image)
     else:
         from . import twins
+        synonymy = None
+        if args.synonymy:
+            from .name_equiv import Synonymy
+            if not args.name_scores:
+                raise SystemExit("--synonymy is a name score: add --name-scores")
+            synonymy = Synonymy.load(args.synonymy)
+            print(f"mycomap.org synonymy {synonymy.cite['file']} (sha256 "
+                  f"{synonymy.cite['sha256'][:12]}, generated {synonymy.cite['generatedAt']}, "
+                  f"fetched {synonymy.cite['fetchedAt']}): {synonymy.usable:,} of "
+                  f"{synonymy.cite['names']:,} earlier names fold one-to-one")
         result = evaluate.compare(conn, backbones, methods, test_days=args.test_days,
                                   max_test=args.max_test, name_scores=args.name_scores,
                                   sets=not args.no_sets, per_image=args.per_image,
@@ -602,7 +632,7 @@ def cmd_compare(conn, args) -> None:
                                   answer_key=args.answer_key,
                                   twin_groups=twins.read(args.twins) if args.twins else None,
                                   twins_cite=twins.cite(args.twins) if args.twins else None,
-                                  no_twins=args.no_twins)
+                                  no_twins=args.no_twins, synonymy=synonymy)
     config.ensure_dirs()
     path = config.REPORTS_DIR / f"compare-{result['comparison_id']}.json"
     path.write_text(evaluate.format_report(result), encoding="utf-8")
@@ -2547,6 +2577,10 @@ def main(argv: list[str] | None = None) -> int:
                         "hybrid parents (default), or exact names (v1's published numbers)")
     p.add_argument("--name-scores", action="store_true",
                    help="also score names s.l. and as species complexes (name_equiv.py, beta)")
+    p.add_argument("--synonymy", metavar="FILE",
+                   help="with --name-scores: also a species 'mycomap' column, an earlier name "
+                        "read as its current name by this mycomap.org synonymy snapshot "
+                        "(mv fetch-synonymy); every other column is unchanged")
     p.add_argument("--no-sets", action="store_true",
                    help="don't fit likely sets (likely.py) into the calibration")
     p.add_argument("--per-image", action="store_true",
@@ -2569,6 +2603,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="score record-grouped methods without twin groups (every record its "
                         "own specimen)")
     release_options(p)
+
+    p = sub.add_parser("fetch-synonymy", help="mycomap.org's synonym list (read-only) into "
+                                              "the state file compare --synonymy reads")
+    p.add_argument("--out", metavar="FILE",
+                   help="where to keep it (default: <release root>/state/mycomap-synonymy.json "
+                        "on the box, beside the manifest elsewhere)")
+    p.add_argument("--base-url", help="mycomap.org's address (default: MV_ORG_BASE_URL or "
+                                      "the live site)")
 
     p = sub.add_parser("twin-groups", help="cross-post twin groups of a dataset release "
                                            "(twins.py): the file record-grouped scoring reads")
@@ -3403,6 +3445,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "early-answers":       # its own store; the manifest read only
         cmd_early_answers(args)
+        return 0
+    if args.command == "fetch-synonymy":      # its own state file only: no manifest
+        cmd_fetch_synonymy(args)
         return 0
     if args.command == "twin-groups":         # reads only a dataset release
         cmd_twin_groups(args)
