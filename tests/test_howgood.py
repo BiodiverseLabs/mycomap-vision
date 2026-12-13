@@ -135,3 +135,18 @@ def test_with_the_site_signed_in_the_page_data_still_answers_anyone(conn, tmp_pa
     assert c.post("/api/how-good").status_code in (401, 405)        # reads only
     sign_in(c)
     assert c.get("/api/how-good").status_code == 200
+
+
+def test_how_it_works_can_stay_on_another_served_model_than_the_default(conn, tmp_path, monkeypatch):
+    """Steve, 2026-12-13: when v2 becomes the default, How it works keeps v1's numbers
+    (MV_HOW_GOOD_BACKBONE) until v2 has a held-out run of its own. Unset, it follows the
+    default as before; set to a model that isn't served, it shows no run."""
+    client = app_with_model(conn, tmp_path)
+    method = client.get("/api/models").json()["default_method"]
+    run = add_run(conn, method=method)
+    monkeypatch.setenv("MV_HOW_GOOD_BACKBONE", "m1")
+    assert client.get("/api/how-good").json()["run"]["id"] == run
+    monkeypatch.setenv("MV_HOW_GOOD_BACKBONE", "not-served")
+    assert client.get("/api/how-good").json() == {"run": None}
+    monkeypatch.delenv("MV_HOW_GOOD_BACKBONE")
+    assert client.get("/api/how-good").json()["run"]["id"] == run

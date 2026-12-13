@@ -1506,8 +1506,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         top 1/3/5/10, species by reference depth, first photo only. Never the sealed test."""
         from . import howgood
         served, method = ready_backbones(), default_method()
-        if limits.default_backbone:                # the default model's numbers only
-            served = [b for b in served if b == limits.default_backbone]
+        # The default model's numbers only, or MV_HOW_GOOD_BACKBONE's when it is set (Steve,
+        # 2026-12-13: How it works stays on v1 when v2 becomes the default, until v2 has a
+        # held-out run of its own on the box). Set to a model that isn't served: no run.
+        shown = (config.setting("MV_HOW_GOOD_BACKBONE") or "").strip() or limits.default_backbone
+        if shown:
+            served = [b for b in served if b == shown]
         with db_lock:
             return howgood.how_good(conn, served, method)
 
