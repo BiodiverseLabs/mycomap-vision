@@ -192,37 +192,6 @@ def test_a_human_feedback_reask_stays_on_mycomap_orgs_model_with_the_site_defaul
     assert vision["available"] and vision["model"].split("/")[0] == V1
 
 
-def test_advance_predictions_stay_on_mycomap_orgs_model_with_the_site_default_set(tmp_path):
-    import time
-
-    from test_nightly import QUIET, RID, FakeOutside, seed_rows
-    from test_nightly_predictions import pending
-    from test_prospective import FakeFetcher
-    from test_v2_beta_default_nightly import V1 as N1, V2 as N2, two_model_box
-
-    from conftest import inat_obs
-    from mycomap_vision import nightly
-    box = two_model_box(tmp_path)
-    layer = nightly.prepare(box, **QUIET)
-    photos = FakeFetcher({"400": inat_obs(400, photos=[(0, 4000, "cc0", "x")])})
-    client = TestClient(create_app(
-        layer.manifest, box / "releases" / RID / "embeddings",
-        backbone_loader=lambda name: Const(name),
-        limits=open_limits(allowed_backbones={N1, N2}, default_backbone=N1,
-                           site_default_backbone=N2),
-        background=False, layer=layer, nightly_fetch=lambda: (seed_rows(), "g"),
-        nightly_fetch_pending=lambda: ([pending(400)], "g"),
-        nightly_steps=FakeOutside({300: 130}).steps(), photo_fetcher=lambda: photos,
-        nightly_settings=nightly.Settings(predict=300),
-        preload=[f"{N2}/nearest", f"{N1}/nearest"], note=lambda s: None))
-    for _ in range(400):
-        if client.get("/api/health").json()["preload"]["state"] != "loading":
-            break
-        time.sleep(0.05)
-    report = client.app.state.run_nightly()
-    assert report["predictions"]["model"] == f"{N1}/nearest"
-
-
 # --- refused, never another model ---------------------------------------------------------
 
 def test_a_site_default_that_isnt_ready_is_refused_never_replaced(conn, tmp_path):

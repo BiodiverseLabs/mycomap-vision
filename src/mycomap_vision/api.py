@@ -347,9 +347,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                nightly_settings: "nightly.Settings | None" = None,
                nightly_fetch: Callable[[], tuple[list[dict], str]] | None = None,
                nightly_steps: "nightly.Steps | None" = None,
-               nightly_fetch_pending: Callable[[], tuple[list[dict], str]] | None = None,
                waiting_fetch: Callable[[str], dict] | None = None,
-               photo_fetcher: Callable[[], object] | None = None,
                paper_file: Path = PAPER_FILE,
                experiments_dir: Path | None = None,
                server_key: str | None | bool = True,
@@ -396,8 +394,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     `layer` (serve() passes it when MV_NIGHTLY is on): the nightly update's layer
     (nightly.py). `manifest_path` is then its manifest, the index adds its shards, and
     with `background` the nightly update runs on its schedule. `nightly_fetch`,
-    `nightly_fetch_pending`, `nightly_steps` and `photo_fetcher` replace the reads of
-    mycomap.org and iNat (tests); `waiting_fetch(since)` replaces the read of the records
+    and `nightly_steps` replace the reads of mycomap.org and iNat (tests); `waiting_fetch(since)` replaces the read of the records
     validated since the last night (nightly.fetch_green_since).
 
     `preload` (default: MV_PRELOAD) names models to load and index on a background
@@ -1314,8 +1311,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     default_conflicts = limits.default_conflicts()
 
     def default_answering() -> tuple[str, str] | None:
-        """(backbone, method) of the model people get by default, as preloaded: the nightly
-        advance predictions and taxon counts answer with it. Unset MV_DEFAULT_BACKBONE: the
+        """(backbone, method) of the model people get by default, as preloaded: taxon
+        counts answer with it. Unset MV_DEFAULT_BACKBONE: the
         first preloaded spec, else the first ready backbone (as before). Set: that
         backbone's first preloaded spec, else it with the default method; None when it is
         not ready (refused, never another model)."""
@@ -1449,7 +1446,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     @app.get("/api/prospective")
     def prospective_report(request: Request):
-        """Advance predictions (prospective.report). Always cut at the paper's fixed seal
+        """Advance predictions (prospective.report), retired 2026-12-15:
+        those already saved. Always cut at the paper's fixed seal
         (research_public.SEAL), whatever MV_PROSPECTIVE_SEAL says: that setting only opens the
         review queues; no sealed-test score on any page before submission."""
         from . import prospective
@@ -2892,7 +2890,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             note(f"[feedback] specimen crops: {feedback.sync_crops(feedback_store, conn)}")
         read_name_changes(rebuild=False)   # .org's renames first: tonight counts only the rest
         fetch = nightly_fetch or (lambda: nightly.fetch_green(*org(), log=note))
-        fetch_pending = nightly_fetch_pending or (lambda: nightly.fetch_pending(*org(), log=note))
 
         def loaded(backbone: str):
             def get():
@@ -2928,17 +2925,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                 index_version(backbone, method, permission_view()), wait=None)
                 except Exception as e:  # noqa: BLE001 - the next identification retries
                     note(f"[nightly] rebuilding {spec} failed: {type(e).__name__}: {e}")
-        # Advance predictions with the model people get by default, on the index just
-        # rebuilt: what it says before the DNA answer, scored once the record turns green.
-        if nightly_settings.predict > 0 and warm.models:
-            answering = default_answering()
-            if answering is None:              # the named default isn't served: no stand-in
-                report["predictions"] = {"skipped": "the default model (MV_DEFAULT_BACKBONE) "
-                                                    f"is not served: {default_refusal()}"}
-                note(f"[nightly] advance predictions skipped: {report['predictions']['skipped']}")
-            else:
-                report["predictions"] = predict_pending_tonight(report["id"], fetch_pending,
-                                                                answering)
         report["early_answers"] = score_early_answers_tonight()
         from . import daily_scores
         if daily_scores.computing():
@@ -3162,25 +3148,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         except Exception as e:  # noqa: BLE001 - the reference set is already updated
             note(f"[nightly] answered before the verdict failed: {type(e).__name__}: {e}")
             return {"error": f"{type(e).__name__}: {e}"[:500]}
-        finally:
-            own.close()
-
-    def predict_pending_tonight(run_id: int, fetch_pending,
-                                answering: tuple[str, str] | None = None) -> dict:
-        from .prospective import PhotoFetcher
-        backbone, method = answering or default_answering()
-
-        def served():
-            ident = indexes.get((backbone, method),
-                                index_version(backbone, method, permission_view()), wait=None)
-            with gpu_lock:
-                return ident, nightly.Locked(backbone_model(backbone), gpu_lock)
-        own = manifest.connect(manifest_path)
-        own.execute("pragma busy_timeout = 30000")
-        try:
-            return nightly.advance_predictions(own, run_id, fetch_pending, served,
-                                               (photo_fetcher or PhotoFetcher)(),
-                                               nightly_settings.predict, log=note)
         finally:
             own.close()
 

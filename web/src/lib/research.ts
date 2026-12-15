@@ -96,17 +96,16 @@ export function mustSignIn(me: Me | null | undefined, path: string): boolean {
 // --- Benchmarks ---------------------------------------------------------------------------
 
 /** "history": measured before dataset release v1 and kept as development history. "sealed"
- *  (Steve, 2026-10-25): the paper's test, scored once after the analysis freeze. "paused": it
- *  ran, and has stopped for a reason its card states (Steve, 2026-10-26: never "Running" while
- *  nothing runs). */
-export type BenchmarkStatus = "running" | "partial" | "paused" | "sealed" | "planned" | "history";
+ *  (Steve, 2026-10-25): the paper's test, scored once after the analysis freeze. "retired":
+ *  it ran, and has stopped for good for a reason its card states (Steve, 2026-12-15). */
+export type BenchmarkStatus = "running" | "partial" | "sealed" | "planned" | "history" | "retired";
 
 export const STATUS_LABEL: Record<BenchmarkStatus, string> = {
-  running: "Running", partial: "Partly measured", paused: "Paused", sealed: "Sealed", planned: "Planned",
-  history: "Development history",
+  running: "Running", partial: "Partly measured", sealed: "Sealed", planned: "Planned",
+  history: "Development history", retired: "Retired",
 };
 /** The order the summary bar, the filters and the default sort follow. */
-export const STATUS_ORDER: BenchmarkStatus[] = ["running", "partial", "paused", "sealed", "planned", "history"];
+export const STATUS_ORDER: BenchmarkStatus[] = ["running", "partial", "sealed", "planned", "history", "retired"];
 
 /** The sealed test's timetable, as the paper plan has it (research repo paper/PLAN.md O6,
  *  decided 18 Oct): the analysis is frozen first, then the set closes at the first of 3,000
@@ -114,10 +113,12 @@ export const STATUS_ORDER: BenchmarkStatus[] = ["running", "partial", "paused", 
 export const SEALED_TEST = { freeze: "around the end of October 2026", target: 3000, floor: 2000, closeBy: "2026-11-30" };
 const SEALED_CLOSE = `The analysis is frozen ${SEALED_TEST.freeze}; the set closes once it holds ${SEALED_TEST.target.toLocaleString("en-US")} records or on ${utcDay(SEALED_TEST.closeBy)}, whichever comes first, with at least ${SEALED_TEST.floor.toLocaleString("en-US")}.`;
 
-/** Advance predictions stopped on 19 Oct 2026: mycomap.org's list of records awaiting validation
- *  (GET /api/vision/pending-records) has come back empty every night since, so nothing new is
- *  predicted (Vision Coordinator, from the box's nightly log, 26 Oct). */
-export const ADVANCE_PAUSED_SINCE = "2026-10-19";
+/** Advance predictions are retired (Steve, 2026-12-15). mycomap.org lists only validated records
+ *  since October, so it has none waiting to send. Of the 1,214 records our models predicted that
+ *  have since turned green, 489 had a validation date before the prediction, all 20 that were
+ *  scored here among them (box manifest, 2026-12-15). */
+export const ADVANCE_RETIRED_ON = "2026-12-15";
+export const ADVANCE_RETIRED_WHY = "mycomap.org no longer holds records awaiting validation, so there is nothing to predict. Many of the records predicted in September and October 2026, including all 20 that were scored here, turned out to have been validated already, so those answers did not come before the DNA name, as this site used to say. \"Answered before the DNA verdict\" now measures this.";
 
 /** What a benchmark measures (the Measures filter; Steve, 2026-10-25, the mockup's values). */
 export type Measure = "accuracy" | "rare" | "unknown" | "generalisation" | "leakage" | "outside"
@@ -143,7 +144,7 @@ export const DATA_ORDER = Object.keys(DATA_LABEL) as DataSet[];
 /** Where a benchmark's headline number comes from: a scoreboard run ("served": the run
  *  /api/how-good reports, the served model's newest open run) and the metric read from it, or
  *  a live feed. Nothing here is a number: the page reads it from the API. */
-export type HeadlineMetric = "species-topk" | "species-depth" | "unknown-count" | "prospective"
+export type HeadlineMetric = "species-topk" | "species-depth" | "unknown-count"
   | "early-answers";
 export interface Headline { run?: number | "served"; metric: HeadlineMetric }
 
@@ -228,14 +229,13 @@ export const BENCHMARKS: Benchmark[] = [
         text: "What one more record is worth (members)", members: true },
       { href: FUNGITASTIC_URL, title: "FungiTastic (Picek et al. 2025)", text: "Few-shot task elsewhere" },
     ] },
-  { slug: "advance-predictions", name: "Advance predictions", status: "paused", measures: ["live", "accuracy"],
-    data: ["live"], headline: { metric: "prospective" }, size: "≤ 300 a night", lastRun: `paused since ${utcDay(ADVANCE_PAUSED_SINCE)}`,
-    pending: { lead: `Paused since ${utcDay(ADVANCE_PAUSED_SINCE)}.`,
-               text: "No records awaiting validation reach Vision from mycomap.org, so nothing new is predicted. Predictions saved earlier are kept and scored as their records turn green." },
+  { slug: "advance-predictions", name: "Advance predictions", status: "retired", measures: ["live", "accuracy"],
+    data: ["live"], size: "≤ 300 a night", lastRun: `retired ${utcDay(ADVANCE_RETIRED_ON)}`,
+    pending: { lead: `Retired on ${utcDay(ADVANCE_RETIRED_ON)}.`, text: ADVANCE_RETIRED_WHY },
     question: "Is Vision right about a find before anyone knows its DNA name?",
-    summary: "Records with a sequence but no validation yet are identified now and scored when their DNA name arrives.",
-    whyItMatters: "Nothing could have seen the answer: the prediction is saved before the name exists. A static benchmark can't offer this.",
-    records: "Up to 300 records awaiting validation every night, scored as they turn green.",
+    summary: "Records listed as awaiting validation were identified, to be scored once their DNA name arrived.",
+    whyItMatters: "An answer saved before the name exists can't have seen it. That needs records that are truly still waiting, which many of these were not.",
+    records: "Records mycomap.org listed as awaiting validation, up to 300 a night.",
     scoring: "Top-1 at species, genus and family, and how the stated confidence compares with how often it was right.",
     protocol: [
       { title: "Pick waiting records", text: "Sequenced, not yet validated: up to 300 a night." },
@@ -243,9 +243,9 @@ export const BENCHMARKS: Benchmark[] = [
       { title: "Wait for green", text: "The record is validated in its MycoMap project." },
       { title: "Score it", text: "Against the DNA name; the sealed test's records are counted, not scored." },
     ],
-    results: { href: "/research/results#advance", label: "Results: advance predictions" },
+    results: { href: "/research/results#early", label: "Results: answered before the DNA verdict" },
     links: [
-      { href: "/research/results#advance", title: "Results: advance predictions", text: "Every model's saved answers" },
+      { href: "/research/results#early", title: "Results: before the verdict", text: "What measures this now" },
       { href: "/research/protocols", title: "Evaluation protocols", text: "How every number is scored" },
     ] },
   { slug: "answered-before-verdict", name: "Answered before the DNA verdict", status: "running",

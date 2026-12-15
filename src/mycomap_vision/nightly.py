@@ -99,7 +99,6 @@ from .release import RELEASE_ID, current_release
 from .storage import LocalStore
 
 PATH = "/api/vision/green-records"
-PENDING_PATH = "/api/vision/pending-records"
 SINCE_PATH = "/api/vision/green-records/since"
 PAGE_LIMIT = 5000
 MAX_PAGES = 1000                 # 5 million records: far past any real answer
@@ -185,7 +184,6 @@ class Settings:
     max_removed: int = 500               # removals refused above max(this, share of the list)
     max_removed_share: float = 0.02
     warn_share: float = 0.20             # layer / release photos that call for a new release
-    predict: int = 300                   # advance predictions a night (0: none)
     catch_up_after_hours: float = 24.0   # a fresh layer exported longer ago catches up (0: never)
     catch_up_delay_minutes: float = 10.0  # after startup, and only once the preload is done
     # Mushroom Observer's details for green MO records that have none (MV_NIGHTLY_MO=1; off
@@ -215,7 +213,6 @@ class Settings:
                    max_removed=int(_number("MV_NIGHTLY_MAX_REMOVED", 500)),
                    max_removed_share=_number("MV_NIGHTLY_MAX_REMOVED_SHARE", 0.02),
                    warn_share=_number("MV_NIGHTLY_WARN_SHARE", 0.20),
-                   predict=int(_number("MV_NIGHTLY_PREDICT", 300)),
                    catch_up_after_hours=_number("MV_NIGHTLY_CATCHUP_AFTER_HOURS", 24.0),
                    catch_up_delay_minutes=_number("MV_NIGHTLY_CATCHUP_DELAY_MINUTES", 10.0),
                    mo=_flag("MV_NIGHTLY_MO"),
@@ -508,15 +505,6 @@ def fetch_green(base_url: str, key: str, session: requests.Session | None = None
                        timeout=timeout, pauses=pauses, sleep=sleep, log=log)
 
 
-def fetch_pending(base_url: str, key: str, session: requests.Session | None = None,
-                  limit: int = PAGE_LIMIT, timeout: float = 120, pauses=None, sleep=None,
-                  log=print) -> tuple[list[dict], str]:
-    """Every record awaiting validation (GET /api/vision/pending-records), for the
-    advance predictions; checked as fetch_green, but an empty list is an answer."""
-    return fetch_pages(base_url, key, PENDING_PATH, "pending", session=session, limit=limit,
-                       timeout=timeout, allow_empty=True, pauses=pauses, sleep=sleep, log=log)
-
-
 def fetch_green_since(base_url: str, key: str, since: str,
                       session: requests.Session | None = None, timeout: float = 30) -> dict:
     """The green records that changed on mycomap.org since `since` (GET
@@ -587,8 +575,7 @@ def org_says_no_key(resp) -> bool:
 def get_page(session, url: str, params: dict, headers: dict, timeout: float, base_url: str,
              page: int, pauses=None, sleep=None, log=print):
     """One page, asked again after each pause in `pauses` when the network or mycomap.org
-    fails (a 5xx, a timeout: on 2026-10-08 one page timed out once and lost the night's
-    advance predictions). A refused key, a bad request or a missing key are not retried."""
+    fails (a 5xx, a timeout). A refused key, a bad request or a missing key are not retried."""
     pauses = PAGE_RETRY_PAUSES if pauses is None else pauses
     sleep = sleep or time.sleep
     for attempt in range(len(pauses) + 1):
@@ -608,8 +595,7 @@ def get_page(session, url: str, params: dict, headers: dict, timeout: float, bas
 
 def fetch_pages(base_url: str, key: str, path: str, what: str,
                 session: requests.Session | None = None, limit: int = PAGE_LIMIT,
-                timeout: float = 120, allow_empty: bool = False,
-                pauses=None, sleep=None, log=print) -> tuple[list[dict], str]:
+                timeout: float = 120, pauses=None, sleep=None, log=print) -> tuple[list[dict], str]:
     session = session or requests.Session()
     url = base_url.rstrip("/") + path
     headers = {"Authorization": f"Bearer {key}", "User-Agent": config.USER_AGENT}
@@ -652,7 +638,7 @@ def fetch_pages(base_url: str, key: str, path: str, what: str,
         after = nxt
     else:
         raise _fail(f"more than {MAX_PAGES} pages")
-    if not rows and not allow_empty:
+    if not rows:
         raise _fail(f"mycomap.org listed no {what} records")
     lacking = sum(1 for r in rows if "source" not in r)
     if lacking:
@@ -1052,45 +1038,6 @@ def drop_embedded_photos(conn: sqlite3.Connection, store: LocalStore, backbones:
 
 
 # ---------------------------------------------------------------------------
-# Advance predictions
-
-def advance_predictions(conn: sqlite3.Connection, run_id: int,
-                        fetch: Callable[[], tuple[list[dict], str]],
-                        served: Callable[[], tuple[object, object]], fetcher, limit: int,
-                        log=print) -> dict:
-    """Predict up to `limit` of the records awaiting validation (newest first) with the
-    served index and model (`served()` gives both), from their iNat photos
-    (prospective.py: held in memory, never stored), and add what happened to nightly
-    run `run_id`. Each prediction is scored by
-    `mv prospective` once its record turns green; one made after that never counts.
-    Only records mycomap.org still lists as pending tonight are predicted."""
-    from . import prospective
-    try:
-        identifier, backbone_model = served()
-        rows, _generated = fetch()
-        seen = iso(now_utc())
-        prospective.save_candidates(conn, rows, seen)
-        ids = prospective.unpredicted(conn, identifier.backbone, identifier.method, limit,
-                                      seen_since=seen)
-        stats = prospective.predict_pending(conn, identifier, backbone_model, ids, fetcher,
-                                            log=log)
-        out = {"model": f"{identifier.backbone}/{identifier.method}", "pending": len(rows),
-               "asked": len(ids), **stats}
-        log(f"[nightly] advance predictions: {stats.get('predicted', 0):,} of "
-            f"{len(ids):,} asked ({len(rows):,} pending)")
-    except Exception as e:  # noqa: BLE001 - the reference set is already updated
-        out = {"error": f"{type(e).__name__}: {e}"[:500]}
-        log(f"[nightly] advance predictions failed: {out['error']}")
-    with conn:
-        row = conn.execute("select report from nightly_runs where id = ?", (run_id,)).fetchone()
-        report = json.loads(row[0]) if row and row[0] else {}
-        report["predictions"] = out
-        conn.execute("update nightly_runs set report = ? where id = ?",
-                     (json.dumps(report), run_id))
-    return out
-
-
-# ---------------------------------------------------------------------------
 # When
 
 def next_run(now: datetime, at: str, zone: tzinfo) -> datetime:
@@ -1185,8 +1132,7 @@ def health(conn: sqlite3.Connection, settings: Settings, zone: tzinfo | None = N
                refused=bool(error) and "nothing was changed" in error,
                changed={"new": records.get("new", 0), "removed": records.get("removed", 0),
                         "renamed": records.get("renamed", 0),
-                        "embedded": sum((report.get("embedded") or {}).values()),
-                        "predicted": (report.get("predictions") or {}).get("predicted", 0)})
+                        "embedded": sum((report.get("embedded") or {}).values())})
     review = report.get("photo_review")
     if isinstance(review, dict):            # counts only: no error text in public health
         out["photo_review"] = {k: review.get(k, 0) for k in PHOTO_REVIEW_COUNTS}

@@ -3,13 +3,13 @@
 // filters, and the sticky nav. Fixtures are the live feeds' shapes (25 Oct 2026).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { EarlyAnswersGroup, HowGood, ProspectiveModel, RunReport, ScoreRun } from "./api";
+import type { EarlyAnswersGroup, HowGood, RunReport, ScoreRun } from "./api";
 import { BENCHMARKS } from "./research";
 import type { ExperimentSummary } from "./experiments";
 import { activeSection, approachGroups, axisAt, benchmarkFacetCounts, cardFigure, cardMeta, earlyFigures,
          entriesByDay, entryCounts, excerpt, filterBenchmarks, filterEntries, filterFromSearch, filterToSearch,
          fineTuneVsBase, heatRows, heatStep, historyLines, isFiltered, modelParts, NO_EXPERIMENT_FILTER, NO_FILTER,
-         pc, placeVsPhotos, prospectiveLead, pt, releaseGroups, scoreLines, scoreboardCounts, shortDay, statusBar,
+         pc, placeVsPhotos, pt, releaseGroups, scoreLines, scoreboardCounts, shortDay, statusBar,
          testSetsOf, toggle, topkAxis, type TopKRow } from "./researchView";
 
 const V1 = "bioclip-2-336-ft-20261018-171420";
@@ -146,13 +146,7 @@ const EARLY: EarlyAnswersGroup = {
   asked_by: { "mycomap.org": 251, site: 323 }, left_out: { answered_after_verdict: 36 },
   answered: { from: null, through: null }, validated: { from: null, through: null }, top_k: {},
   species_by_true_species_reference_records: {}, inat_cv: { status: "not run" } };
-const PROSPECTIVE: ProspectiveModel[] = [
-  { backbone: "bioclip-2", method: "species-mean", predicted: 300, resolved: 20, family_top1: 0.55, genus_top1: 0.6,
-    species_top1: 0.25, mean_species_confidence: 0.2 },
-  { backbone: V0, method: "nearest", predicted: 378, resolved: 0, family_top1: null, genus_top1: null,
-    species_top1: null, mean_species_confidence: null }];
-
-test("live feeds: the answered-with-place group leads, every answer accounted for; only the served model's advance row is quoted", () => {
+test("live feeds: the answered-with-place group leads, every answer accounted for", () => {
   const e = earlyFigures([{ ...EARLY, context: "photos only", answers: 1501, left_out: { answered_after_verdict: 1496 } }, EARLY])!;
   assert.deepEqual([e.answers, e.awaiting, e.afterVerdict, e.scored], [574, 531, 36, 0]);
   assert.deepEqual(e.askedBy, [{ who: "mycomap.org", n: 251 }, { who: "This site", n: 323 }]);
@@ -164,13 +158,6 @@ test("live feeds: the answered-with-place group leads, every answer accounted fo
   assert.equal(signedIn.awaiting + signedIn.afterVerdict + signedIn.otherLeftOut + signedIn.sealed! + signedIn.scored, signedIn.answers,
     "667 kept = 624 awaiting + 36 after the verdict + 7 sealed");
   assert.equal(earlyFigures([]), null);
-  assert.equal(prospectiveLead(PROSPECTIVE, V1), null, "a base model's 20 of 300 is never quoted for the served model");
-  assert.equal(prospectiveLead(PROSPECTIVE, undefined), null, "nor when the served model isn't known");
-  const lead = prospectiveLead([...PROSPECTIVE, { ...PROSPECTIVE[1], backbone: V1, predicted: 40, resolved: 3 }], V1)!;
-  assert.equal(lead.row.backbone, V1);
-  assert.equal(lead.row.resolved, 3);
-  assert.equal(lead.predicted, 718, "the total still counts every row");
-  assert.equal(prospectiveLead(undefined, V1), null);
 });
 
 const HOW_GOOD: HowGood = {
@@ -179,7 +166,7 @@ const HOW_GOOD: HowGood = {
   species_by_depth: [{ band: "0", ...std(0, 649) }, { band: "1-4", ...std(0.199, 1391) }, { band: "100+", ...std(0.773, 2158) }],
 };
 const bench = (slug: string) => BENCHMARKS.find((b) => b.slug === slug)!;
-const FEEDS = { howGood: HOW_GOOD, runs: RUNS, prospective: PROSPECTIVE, early: [EARLY] };
+const FEEDS = { howGood: HOW_GOOD, runs: RUNS, early: [EARLY] };
 
 test("benchmark cards read their headline from the feeds", () => {
   const nw = cardFigure(bench("newest-weeks"), FEEDS);
@@ -189,17 +176,13 @@ test("benchmark cards read their headline from the feeds", () => {
   const unknown = cardFigure(bench("unknown-species"), FEEDS);
   assert.ok(unknown?.kind === "count" && unknown.big === "649");
   assert.match(unknown?.kind === "count" ? unknown.note : "", /^Partly measured\. A first look on v1 validation \(MycoMap Vision v0, 224 px/);
-  assert.equal(cardFigure(bench("advance-predictions"), FEEDS), null, "paused: the card says why, not a number");
-  const running = { ...bench("advance-predictions"), status: "running" as const };
-  assert.equal(cardFigure(running, FEEDS), null, "no row from the served model: nothing to quote");
-  const served = cardFigure(running, { ...FEEDS, prospective: [...PROSPECTIVE, { ...PROSPECTIVE[1], backbone: V1, predicted: 40, resolved: 3 }] });
-  assert.ok(served?.kind === "count" && served.big === "3" && served.of === "/ 40" && /MycoMap Vision v1/.test(served.caption));
+  assert.equal(cardFigure(bench("advance-predictions"), FEEDS), null, "retired: the card says why, not a number");
   const early = cardFigure(bench("answered-before-verdict"), FEEDS);
   assert.ok(early?.kind === "count" && early.big === "574");
   assert.match(early?.kind === "count" ? early.note : "", /Left out: 36 given after the verdict\./);
   assert.deepEqual(cardMeta(bench("newest-weeks"), FEEDS), { dataset: "v1 val", size: "12,874 finds", lastRun: "19 Oct 2026" });
   assert.deepEqual(cardMeta(bench("unknown-species"), FEEDS).size, "649 finds");
-  assert.deepEqual(cardMeta(bench("advance-predictions"), FEEDS), { dataset: "live", size: "≤ 300 a night", lastRun: "paused since 19 October 2026" });
+  assert.deepEqual(cardMeta(bench("advance-predictions"), FEEDS), { dataset: "live", size: "≤ 300 a night", lastRun: "retired 15 December 2026" });
 });
 
 test("with a feed missing, a card has no number rather than a made-up one; the sealed test never has one", () => {
@@ -212,7 +195,7 @@ test("with a feed missing, a card has no number rather than a made-up one; the s
 test("benchmark filters: words anywhere, OR within a chip group, AND across groups; status or name order", () => {
   const all = filterBenchmarks(BENCHMARKS, NO_FILTER);
   assert.equal(all.length, BENCHMARKS.length);
-  assert.deepEqual([...new Set(all.map((b) => b.status))], ["running", "partial", "paused", "sealed", "planned", "history"]);
+  assert.deepEqual([...new Set(all.map((b) => b.status))], ["running", "partial", "sealed", "planned", "history", "retired"]);
   assert.ok(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, q: "SEALED test" }).some((b) => b.slug === "sealed-test"));
   assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, q: "v1-test" }).map((b) => b.slug), ["sealed-test"]);
   assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, q: "inaturalist" }).map((b) => b.slug).sort(),
@@ -222,20 +205,20 @@ test("benchmark filters: words anywhere, OR within a chip group, AND across grou
   assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, measures: ["danger"] }).map((b) => b.slug), ["poisonous-mistakes"]);
   assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, status: ["running"], data: ["live"] }).map((b) => b.slug),
                    ["rare-species", "answered-before-verdict"]);
-  assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, status: ["paused"] }).map((b) => b.slug), ["advance-predictions"]);
+  assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, status: ["retired"] }).map((b) => b.slug), ["advance-predictions"]);
   assert.deepEqual(filterBenchmarks(BENCHMARKS, { ...NO_FILTER, q: "no such benchmark" }), []);
   const byName = filterBenchmarks(BENCHMARKS, { ...NO_FILTER, sort: "name" }).map((b) => b.name);
   assert.deepEqual(byName, [...byName].sort((a, b) => a.localeCompare(b)));
 });
 
-test("chip counts come from the whole list: running 3, paused 1, accuracy 6, v1 validation 4, sealed test 3", () => {
+test("chip counts come from the whole list: running 3, retired 1, accuracy 6, v1 validation 4, sealed test 3", () => {
   const c = benchmarkFacetCounts();
-  assert.deepEqual(c.status, { running: 3, partial: 2, paused: 1, sealed: 1, planned: 1, history: 1 });
+  assert.deepEqual(c.status, { running: 3, partial: 2, sealed: 1, planned: 1, history: 1, retired: 1 });
   assert.equal(c.measures.accuracy, 6);
   assert.equal(c.measures.danger, 1);
   assert.deepEqual(c.data, { v1val: 4, sealed: 3, live: 4, prev1: 1 });
   assert.deepEqual(statusBar().map((s) => [s.status, s.n]),
-                   [["running", 3], ["partial", 2], ["paused", 1], ["sealed", 1], ["planned", 1], ["history", 1]]);
+                   [["running", 3], ["partial", 2], ["sealed", 1], ["planned", 1], ["history", 1], ["retired", 1]]);
 });
 
 test("a filter round-trips through the address, unknown values dropped", () => {

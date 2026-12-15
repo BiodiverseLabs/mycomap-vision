@@ -315,7 +315,7 @@ v2 = `bioclip-2.5-336-ft-20261122-171257`.
 | Setting | What it decides | Unset |
 |---|---|---|
 | `MV_ALLOWED_BACKBONES` | which models can be served at all | (required) |
-| `MV_DEFAULT_BACKBONE` | mycomap.org's model and everything that isn't the site or the app: API v1 with the server key or a developer key (identify, by-observation, kept answers, `/api/v1/models`), taxon counts, the nightly advance predictions, Human Feedback re-asks, excluded-photo maps, How it works (`/api/how-good`), the public health's "MycoMap Vision" | the first ready model **by name** (fragile: `bioclip-2-336…` sorts before `bioclip-2.5…`) |
+| `MV_DEFAULT_BACKBONE` | mycomap.org's model and everything that isn't the site or the app: API v1 with the server key or a developer key (identify, by-observation, kept answers, `/api/v1/models`), taxon counts, Human Feedback re-asks, excluded-photo maps, How it works (`/api/how-good`), the public health's "MycoMap Vision" | the first ready model **by name** (fragile: `bioclip-2-336…` sorts before `bioclip-2.5…`) |
 | `MV_SITE_DEFAULT_BACKBONE` | the site's visitors and the app: the Identify page's first choice, the site's identifications that name no model (uploads and "from a link"), and API v1 with an app token (the app's sessions and identify). An app token may also name it through API v1 | `MV_DEFAULT_BACKBONE`: exactly as before |
 | `MV_HOW_GOOD_BACKBONE` | How it works / Get involved (`/api/how-good`): whose held-out numbers they show. Set to v1's backbone when v2 becomes the default and has no held-out run on the box yet (Steve, 2026-12-13) | `MV_DEFAULT_BACKBONE` |
 | `MV_API_V1_BACKBONES` | which models API v1 answers mycomap.org's server key and developer keys with (an app token also gets `MV_SITE_DEFAULT_BACKBONE`) | the default model only |
@@ -372,7 +372,6 @@ Expect no `REFUSED` line and no `conflicts` key.
 | **mycomap.org auto-validation** | API v1 by-observation, server key, no `model` | default | **high**: its agreement thresholds were set for v1 |
 | mycomap.org record pages, kept answers | `/api/v1/answers`, `/api/v1/models` (answers version) | default | kept answers carry an answers version per model |
 | Developer keys (the validation tool) | API v1 with a `vision_` key | default | the tool's agreement rules were set for v1 |
-| The paper's prospective test | nightly advance predictions | default | changing model splits the series |
 | Human Feedback | re-asks, excluded-photo maps | default | reviewers would see the new model's answers |
 | How it works / Get involved | `/api/how-good` | default | a model with no benchmark rows shows an empty section |
 | Taxon counts | `/api/v1/taxon-counts` | default | minor |
@@ -437,7 +436,7 @@ default decides), so no request can meet a default API v1 doesn't offer; v1 stay
 by name for a fallback. Leave `MV_SITE_DEFAULT_BACKBONE` unset (or set it to v2 too):
 the site and the app then follow `MV_DEFAULT_BACKBONE`. Rollback: restore the vision.env backup, restart.
 
-**Stage 3: v2 everywhere.** Advance predictions, Human Feedback and How it works follow
+**Stage 3: v2 everywhere.** Human Feedback and How it works follow
 `MV_DEFAULT_BACKBONE` already; then the two-model serving release, and whether v1 stays
 served at all (it carries the gate's second pass: trap 7).
 
@@ -603,16 +602,11 @@ before"), never as live rows:
 .venv/bin/mv identify-log import --answers --runs
 ```
 
-After the reference set, the night makes **advance predictions**: up to
-`MV_NIGHTLY_PREDICT` (300) records still awaiting validation on mycomap.org
-(`GET /api/vision/pending-records`), newest first, are identified from their iNat
-photos with the model people get by default (`MV_DEFAULT_BACKBONE`, as preloaded; unset,
-the first in `MV_PRELOAD`; skipped, never another model, while a named default isn't
-served), photos
-held in memory only. Each prediction is scored once its record turns green, and
-only if it was made before: `.venv/bin/mv prospective` on the box. That is the
-honest test of the model, since nothing could have seen the answer. A failure here
-is recorded under `predictions` in `mv nightly` and never undoes the night's update.
+The nightly **advance predictions** were retired on 2026-12-15 (Steve). mycomap.org has listed
+only DNA-validated records since October 2026, so its list of records awaiting validation is
+always empty, and many of the records predicted before then had already been validated.
+Answers given before the DNA verdict are kept and scored instead (`early_answers.py`). The
+predictions already saved stay, and `.venv/bin/mv prospective` still reports them.
 
 When a new release is due, build one from an up-to-date manifest and publish and
 pull it as under "New release". It already holds what the nights added, so its
