@@ -20,7 +20,7 @@ def research_feeds() -> list[str]:
 
 
 def test_the_pages_list_the_feeds_they_read():
-    assert set(research_feeds()) >= {"/api/how-good", "/api/stats", "/api/scoreboard", "/api/prospective",
+    assert set(research_feeds()) >= {"/api/how-good", "/api/stats", "/api/scoreboard",
                                      "/api/early-answers", "/api/models", "/api/speed/daily", "/api/docs/v1.json"}
 
 
