@@ -24,6 +24,8 @@ function Chips({ chips, small }: { chips: Chip[]; small?: boolean }) {
   );
 }
 
+const LABEL_CLASS = "mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#4f7a43]";
+
 const PILL = {
   high: { cls: "bg-[#4f7a43] text-white", Icon: ArrowUp },
   medium: { cls: "bg-[#c9a227] text-white", Icon: Minus },
@@ -34,6 +36,7 @@ function Recommendation({ v }: { v: ImportanceView }) {
   const pill = v.pill ? PILL[v.pill.level] : null;
   return (
     <div data-testid="panel-recommendation">
+      <p className={LABEL_CLASS}>Collection recommendation</p>
       <div className="flex items-center gap-2">
         {pill && v.pill ? (
           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${pill.cls}`}
@@ -67,17 +70,25 @@ export function ContextPanel({ runId, r }: { runId: string; r: IdentifyResult })
   const topName = species[0]?.name ?? null;
   const parts = panelParts(q.data, topName);
   if (!parts) return null;
-  const { top, runnerUp, importance } = parts;
+  const { top, runnerUp } = parts;
   const cue = top ? placeCue(species[0]?.place) : [];
   const runnerConf = runnerUp ? species.find((c) => c.name === runnerUp.taxon)?.confidence : null;
+  return <ContextPanelView parts={parts} cue={cue} runnerConf={runnerConf} />;
+}
+
+/** The panel from its parts alone. */
+export function ContextPanelView({ parts, cue, runnerConf }: {
+  parts: NonNullable<ReturnType<typeof panelParts>>; cue: string[]; runnerConf?: number | null;
+}) {
+  const { top, runnerUp, importance } = parts;
   // Side by side only when the card itself is wide enough (two models share a row otherwise).
+  // Flex, not an auto-fit grid: the full-width runner-up line kept an empty third column open.
   return (
-    <section className="grid gap-4 border-b border-[#4f7a43]/15 bg-white px-4 py-4 sm:px-6"
-             style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}
+    <section className="flex flex-wrap gap-4 border-b border-[#4f7a43]/15 bg-white px-4 py-4 sm:px-6"
              data-testid="panel-find-context">
       {top && (
-        <div>
-          <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-[#4f7a43]">
+        <div className="min-w-0 flex-[1_1_260px]">
+          <p className={LABEL_CLASS}>
             If DNA confirms <span className="sci normal-case">{top.taxon}</span>, your find would be the
           </p>
           <Chips chips={recordChips(top)} small />
@@ -90,13 +101,13 @@ export function ContextPanel({ runId, r }: { runId: string; r: IdentifyResult })
         </div>
       )}
       {importance && (
-        <div className="rounded-md bg-[#faf9f7] px-3 py-2.5">
+        <div className="min-w-0 flex-[1_1_260px] self-start rounded-md bg-[#faf9f7] px-3 py-2.5">
           <Recommendation v={importance} />
         </div>
       )}
       {runnerUp && (
-        <p className={`text-[13px] text-[#5c4a3a] ${top || importance ? "border-t border-dashed border-[#eee5db] pt-2.5" : ""}`}
-           style={{ gridColumn: "1 / -1" }} data-testid="text-context-runner-up">
+        <p className={`basis-full text-[13px] text-[#5c4a3a] ${top || importance ? "border-t border-dashed border-[#eee5db] pt-2.5" : ""}`}
+           data-testid="text-context-runner-up">
           Also in play: <span className="sci">{runnerUp.taxon}</span>
           {runnerConf != null && <> ({pct(runnerConf)})</>} would be{" "}
           <Chips chips={recordChips(runnerUp, true)} small />
