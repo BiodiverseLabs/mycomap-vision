@@ -419,6 +419,16 @@ class FinetunedBackbone:
     def encode_with_base(self, items):
         """(fine-tuned vectors, the base model's vectors) for the same photos in one pass,
         or None when the base isn't an open_clip ViT this can fork."""
+        return self._fork(items, tuned=True)
+
+    def encode_base(self, items):
+        """The base model's vectors alone, the same numbers encode_with_base gives, without
+        running the fine-tuned tail nobody reads (another backbone's gate, api.py
+        second_pass); None when this can't fork its base."""
+        pair = self._fork(items, tuned=False)
+        return None if pair is None else pair[1]
+
+    def _fork(self, items, tuned: bool):
         if self._base_tail is None and self._make_tail is not None:
             self._base_tail, self._make_tail = self._make_tail(), None
         if self._base_tail is None:
@@ -434,9 +444,9 @@ class FinetunedBackbone:
                 h = h.transpose(0, 1).contiguous()
             for block in tower.transformer.resblocks[:start]:
                 h = block(h)
-            tuned = self._base_tail.module(h)          # the tail as trained
+            own = self._base_tail.module(h) if tuned else None   # the tail as trained
             base = self._base_tail(tower, h)           # the same tail, base weights
-        return tuned.float().cpu().numpy(), base.float().cpu().numpy()
+        return (None if own is None else own.float().cpu().numpy()), base.float().cpu().numpy()
 
     def image_module(self):
         return self.base.image_module()
