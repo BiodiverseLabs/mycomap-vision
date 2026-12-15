@@ -295,6 +295,8 @@ def test_the_gate_reads_the_base_models_vector_not_the_fine_tuned_one(tmp_path, 
     assert np.allclose(tuned, ft.encode(images), atol=1e-5)          # the served vector
     assert np.allclose(frozen, TinyClip().encode(images), atol=1e-5)  # the base model's
     assert not np.allclose(tuned, frozen, atol=1e-3)
+    # The base vector alone (a second pass) is the same numbers, not a near match.
+    assert np.array_equal(ft.encode_base([ft.prepare(i) for i in images]), frozen)
     assert ft.base_name == "bioclip-2"
 
 

@@ -39,7 +39,7 @@ from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
-               quotas as quota_rules, research_public, servedbases, serving, sessions as session_store, sources,
+               quotas as quota_rules, research_public, screentrial, servedbases, serving, sessions as session_store, sources,
                speedlog, uploads,
                workqueue, yours)
 from .dates import real_date
@@ -840,6 +840,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         identify_log = identifylog.IdentifyLog(identifylog.default_path(manifest_path),
                                                note=note)
     app.state.identify_log = identify_log
+    # The silent trial of a cheaper not-a-fungus check (MV_GATE_SCREEN_TRIAL): logs only.
+    screen_trial = screentrial.from_setting(note)
+    app.state.screen_trial = screen_trial
     # Answers given an observation before its DNA verdict (early_answers.py; Steve,
     # 2026-10-23): every fresh by-observation answer, frozen ten deep, insert-only, scored
     # nightly once the record turns green. Beside the identification log.
@@ -1182,6 +1185,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             return {**full, "upload_matches": upload_meter.summary(),
                     "default_backbone": default_health(),
                     "identify_log": identify_log.state(),
+                    "gate_screen_trial": screen_trial.state() if screen_trial else None,
                     "run_links": run_store.summary() if run_store is not None else None}
         served, ready = served_backbones()
         known = {*limits.allowed_backbones, *ready, *(full["nightly"].get("layer") or {}),
@@ -1678,8 +1682,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         vector = normalise(vecs)[0].astype(np.float32)
         gate = getattr(ident, "gate", None)
         # The gate's vector: the fork, or a second pass when it reads another base.
+        start = time.monotonic()
         read = ident.gate_vectors([image], base) if gate is not None else None
+        second_ms = (time.monotonic() - start) * 1000
         verdict = gate.judge(read)[0] if gate is not None and read is not None else None
+        if (screen_trial is not None and verdict is not None and base is not None
+                and read is not base and ident.base_name() == screen_trial.base):
+            screen_trial.record(ident.backbone, base[0], verdict, second_ms)   # logs only
         tagger = getattr(ident, "tagger", None)
         tag = tagger.tag(base)[0] if tagger is not None and base is not None else None
         second = np.asarray(read[0]) if read is not None and read is not base else None
@@ -2651,11 +2660,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     items = [prepare(im) for im in images]
                     if name == gate_base:
                         return np.asarray(model.encode(items))
-                    if getattr(model, "base_name", None) == gate_base and callable(
-                            getattr(model, "encode_with_base", None)):
-                        pair = model.encode_with_base(items)
-                        if pair is not None:
-                            return np.asarray(pair[1])
+                    if getattr(model, "base_name", None) == gate_base:
+                        # The base vector alone where the model can give it: its own
+                        # fine-tuned vector is not read here.
+                        if callable(getattr(model, "encode_base", None)):
+                            base = model.encode_base(items)
+                            if base is not None:
+                                return np.asarray(base)
+                        elif callable(getattr(model, "encode_with_base", None)):
+                            pair = model.encode_with_base(items)
+                            if pair is not None:
+                                return np.asarray(pair[1])
                     tried.append(f"{name} doesn't fork {gate_base}")
                 except Exception as e:  # noqa: BLE001 - the next tower, else refused
                     tried.append(f"{name}: {type(e).__name__}: {e}")

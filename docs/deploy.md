@@ -322,6 +322,7 @@ v2 = `bioclip-2.5-336-ft-20261122-171257`.
 | `MV_PRELOAD` | which models load at startup (`default` is `MV_DEFAULT_BACKBONE`'s) | `default` |
 | `MV_PHOTO_TAGGER` | tagger files, comma list; the **first** drives the nightly photo review and health's `photo_tagger` | no tagging |
 | `MV_CROSS_BASE_GATE` | a model that borrows another base's gate (v2 → `bioclip-2-336`, a second pass through v1's tower) | none: such a model is refused |
+| `MV_GATE_SCREEN_TRIAL` | a folder with a screen gate (`fungus-gate.npz` + `.json` on v2's own base). For each photo the log `state/gate-screen-trial.sqlite` gets whether that screen would have let it skip the second pass, beside today's verdict. **Logs only: no answer changes.** Counts: `.venv/bin/python -m mycomap_vision.screentrial` (screentrial.py; Steve, 2026-12-14) | no trial |
 
 Who is which caller is told by the credential, not the path: the app and developer keys
 both call `POST /api/v1/identify` with no model, so an app token (`mvt.`, kind `app`)
