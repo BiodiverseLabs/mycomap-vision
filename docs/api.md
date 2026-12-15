@@ -393,7 +393,10 @@ model's result, not a `results` list.
   2026-11-23: v1 the bioclip-2-336 gate); a model with no gate for its base is not offered
   at all (`GET /api/v1/models`), never answered ungated, unless the server names it in
   `MV_CROSS_BASE_GATE`: Steve, 2026-11-23, v2 keeps today's bioclip-2-336 gate (read from
-  a second pass) until a bioclip-2.5 gate passes its test.
+  a second pass) until a bioclip-2.5 gate passes its test. With `MV_GATE_SCREEN` set (Steve,
+  2026-12-15), a photo that a quick check on v2's own base vector clears is `fungus` without
+  that pass, and its `p_fungus` is the quick check's; 1 in 20 of those get the full check
+  anyway and are answered by it (docs/deploy.md).
 - **`photo_types`** (photo-type tags, Steve 2026-10-22; `phototypes.py`): absent while the
   server has no tagger file (`MV_PHOTO_TAGGER`). Each photo's frozen BioCLIP 2 vector, the
   one the gate reads, goes through the photo-type tagger trained on that same base's vectors

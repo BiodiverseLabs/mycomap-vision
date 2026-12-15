@@ -547,11 +547,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     def with_tagger(index_version: tuple, backbone: str | None = None) -> tuple:
         """An index version with the photo-type tagger in it, when one is served (the one
         `backbone` reads): a new tagger, like a new release, makes every kept answer not
-        current."""
+        current. So does a quick check that decides verdicts (MV_GATE_SCREEN), for a model
+        whose gate needs a second pass; one that only logs changes nothing."""
         tagger = tagger_for(backbone)
-        if tagger is None:
-            return index_version
-        return (*index_version, f"photo-tagger:{tagger.fingerprint()}")
+        if tagger is not None:
+            index_version = (*index_version, f"photo-tagger:{tagger.fingerprint()}")
+        if (screen_trial is not None and screen_trial.skipping and backbone in cross
+                and readers.base(backbone) == screen_trial.base):
+            index_version = (*index_version, f"gate-screen:{screen_trial.print_}"
+                                             f"/{screen_trial.check_every}")
+        return index_version
 
     def tagger_mark(payload: dict, backbone: str | None = None) -> dict:
         """A kept answer with the version of the tagger that made it (absent without one)."""
@@ -840,7 +845,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         identify_log = identifylog.IdentifyLog(identifylog.default_path(manifest_path),
                                                note=note)
     app.state.identify_log = identify_log
-    # The silent trial of a cheaper not-a-fungus check (MV_GATE_SCREEN_TRIAL): logs only.
+    # The quick not-a-fungus check ahead of the second pass (screentrial.py): MV_GATE_SCREEN
+    # skips the pass for photos it clears, MV_GATE_SCREEN_TRIAL only logs.
     screen_trial = screentrial.from_setting(note)
     app.state.screen_trial = screen_trial
     # Answers given an observation before its DNA verdict (early_answers.py; Steve,
@@ -1185,7 +1191,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             return {**full, "upload_matches": upload_meter.summary(),
                     "default_backbone": default_health(),
                     "identify_log": identify_log.state(),
-                    "gate_screen_trial": screen_trial.state() if screen_trial else None,
+                    "gate_screen": screen_trial.state() if screen_trial else None,
                     "run_links": run_store.summary() if run_store is not None else None}
         served, ready = served_backbones()
         known = {*limits.allowed_backbones, *ready, *(full["nightly"].get("layer") or {}),
@@ -1668,6 +1674,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         timer.add("decode_ms", time.monotonic() - start)
         return read
 
+    def screened(ident: Identifier) -> bool:
+        """Whether the quick check reads this model's own base vector, ahead of a gate that
+        needs a second pass."""
+        return (screen_trial is not None and getattr(ident, "gate", None) is not None
+                and getattr(ident, "gate_pass", None) is not None
+                and ident.base_name() == screen_trial.base)
+
     def embed_one(ident: Identifier, model, image) -> tuple:
         """One photo -> (its unit vector, float32; the gate's base vector or None when it is
         the vector itself or the gate can't run; the gate's verdict or None; its photo-type
@@ -1681,14 +1694,20 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         vecs, base = ident.encode(model, [prepare(image)])
         vector = normalise(vecs)[0].astype(np.float32)
         gate = getattr(ident, "gate", None)
-        # The gate's vector: the fork, or a second pass when it reads another base.
-        start = time.monotonic()
-        read = ident.gate_vectors([image], base) if gate is not None else None
-        second_ms = (time.monotonic() - start) * 1000
-        verdict = gate.judge(read)[0] if gate is not None and read is not None else None
-        if (screen_trial is not None and verdict is not None and base is not None
-                and read is not base and ident.base_name() == screen_trial.base):
-            screen_trial.record(ident.backbone, base[0], verdict, second_ms)   # logs only
+        # A gate on another base needs a second pass. A quick check on this pass's own base
+        # vector may clear the photo without it (screentrial.py); None: no such check here.
+        p_screen = (screen_trial.score(base[0]) if base is not None and screened(ident) else None)
+        if p_screen is not None and screen_trial.skips(p_screen, base[0]):
+            read, verdict = None, screen_trial.cleared(p_screen)
+            screen_trial.record(ident.backbone, p_screen)
+        else:
+            # The gate's vector: the fork, or a second pass when it reads another base.
+            start = time.monotonic()
+            read = ident.gate_vectors([image], base) if gate is not None else None
+            second_ms = (time.monotonic() - start) * 1000
+            verdict = gate.judge(read)[0] if gate is not None and read is not None else None
+            if p_screen is not None and verdict is not None:
+                screen_trial.record(ident.backbone, p_screen, verdict, second_ms)
         tagger = getattr(ident, "tagger", None)
         tag = tagger.tag(base)[0] if tagger is not None and base is not None else None
         second = np.asarray(read[0]) if read is not None and read is not base else None
@@ -2939,6 +2958,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             else:
                 report["predictions"] = predict_pending_tonight(report["id"], fetch_pending,
                                                                 answering)
+        if screen_trial is not None:
+            try:
+                if line := screentrial.night_line(screentrial.log_path(), time.time()):
+                    note(line)
+            except Exception as e:  # noqa: BLE001 - a log line is never worth the night
+                note(f"[gate-screen] not counted: {type(e).__name__}: {e}")
         report["early_answers"] = score_early_answers_tonight()
         from . import daily_scores
         if daily_scores.computing():
