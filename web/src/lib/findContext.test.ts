@@ -48,6 +48,18 @@ test("the recommendation reads as the mobile app's card, and a request for photo
   assert.equal(importanceView({ status: "done", level: null, reasons: [] }), null);
 });
 
+test("a Low with no reasons says nothing stands out, and one with reasons keeps its own", () => {
+  const low = (basis: string | undefined, texts: string[] = []) => importanceView({
+    status: "done", level: "low", basis, reasons: texts.map((text) => ({ code: "x", text, points: -1 })) })?.reasons;
+  assert.deepEqual(low("species"), ["Nothing about this species or place makes it a priority to collect."]);
+  for (const basis of ["genus", "area", undefined]) {
+    assert.deepEqual(low(basis), ["Nothing stands out about the place. That does not mean it is not worth collecting."]);
+  }
+  assert.deepEqual(low("species", ["Well-collected area"]), ["Well-collected area"]);
+  assert.deepEqual(importanceView({ status: "done", level: "medium", basis: "species", reasons: [] })?.reasons, [],
+                   "only a Low says so");
+});
+
 test("the panel shows the top species and the runner-up apart, and hides with nothing to say", () => {
   const view: FindContextView = { records: [OR01, CA23], importance: null };
   const got = panelParts(view, "Russula sp. 'CA23'");
