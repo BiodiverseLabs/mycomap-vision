@@ -35,7 +35,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, Redirec
                                Response)
 from PIL import Image
 
-from . import (answercache, apidocs, e17review, early_answers, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, identifylog, inat, inat_suggest, linkcards, manifest, phototypes,
+from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, identifylog, inat, inat_suggest, linkcards, manifest, phototypes,
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
@@ -851,8 +851,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         with db_lock:
             return conn.execute(sql, params).fetchall()
 
+    counts_kept = embedcounts.EmbeddedCounts()
+
     def embedded_counts() -> dict[str, int]:
-        return dict(q("select backbone, count(*) from embeddings group by 1"))
+        """{backbone: reference vectors}, recounted only when the manifest has changed
+        (embedcounts.py): asked three times an identification, about 1 s a count on the box."""
+        with db_lock:
+            return counts_kept.get(conn)
 
     def permission_view() -> permissions.PermissionView:
         with db_lock:
