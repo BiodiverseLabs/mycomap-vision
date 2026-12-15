@@ -1,4 +1,10 @@
-"""Predictions made before the DNA answer exists, checked once it does.
+"""Predictions meant to be made before the DNA answer exists, checked once it does.
+
+Retired as a nightly step on 2026-12-15 (Steve). mycomap.org now lists only validated
+records, so it has none awaiting validation to send; and many of the records it sent in
+October had in fact been validated already (its export mislabelled them), so "before the
+DNA answer" does not hold for those: check validated_on before relying on one. early_answers.py does this job now. The saved
+predictions and their report stay, and so does the paper's seal (seal_time), used elsewhere.
 
 Candidates are records on mycomap.org that carry a sequence but haven't been
 assessed in any project yet. Each is identified from its iNat photos by a chosen

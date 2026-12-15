@@ -149,7 +149,7 @@ class Limits:
     max_models: int | None = None
     # The backbone an identification uses when none is named (MV_DEFAULT_BACKBONE), on every
     # path: the site, API v1, the app's sessions, by-observation and its kept answers, the
-    # nightly advance predictions, taxon counts, Human Feedback's re-asks and excluded maps;
+    # taxon counts, Human Feedback's re-asks and excluded maps;
     # the site and the app only until site_default_backbone is set.
     # When it is named but not served here, those are refused, never answered by another
     # model (default_of). None: the first ready backbone by name, as before (deprecated on a

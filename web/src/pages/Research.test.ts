@@ -7,7 +7,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
-import { ApiError, type EarlyAnswersGroup, type HowGood, type ProspectiveModel, type RunReport, type ScoreRun,
+import { ApiError, type EarlyAnswersGroup, type HowGood, type RunReport, type ScoreRun,
          type Stats } from "../lib/api";
 import type { Outline } from "../lib/apiOutline";
 import type { ExperimentSummary } from "../lib/experiments";
@@ -59,8 +59,6 @@ const REPORT = {
 const PHOTOS_ONLY = { ...REPORT, all_photos: { ...(REPORT.all_photos as object),
   standard: { ...((REPORT.all_photos as unknown as { standard: object }).standard), species: { all: std(0.5632) } } } } as unknown as RunReport;
 const REPORTS = new Map<number, RunReport>([[169, REPORT], [168, PHOTOS_ONLY]]);
-const PROSPECTIVE: ProspectiveModel[] = [{ backbone: "bioclip-2", method: "species-mean", predicted: 300, resolved: 20,
-  family_top1: 0.55, genus_top1: 0.6, species_top1: 0.25, mean_species_confidence: 0.2 }];
 const EARLY: EarlyAnswersGroup = {
   backbone: V1, method: M, context: "photos + place/date", answers: 574, scored: 0, awaiting_verdict: 531,
   asked_by: { "mycomap.org": 251, site: 323 }, left_out: { answered_after_verdict: 36 },
@@ -94,7 +92,7 @@ test("the sticky in-page nav numbers each section and links to it, the first mar
   const html = render(createElement(InPageNav, { sections: RESULTS_SECTIONS }));
   assert.match(html, /class="pnav"/);
   assert.deepEqual([...html.matchAll(/href="#([a-z]+)"/g)].map((m) => m[1]),
-                   ["headline", "two", "approaches", "depth", "scoreboard", "advance", "early", "models"]);
+                   ["headline", "two", "approaches", "depth", "scoreboard", "early", "models"]);
   assert.match(html, /href="#headline" class="on" aria-current="true"><i>1<\/i>Headline/);
   assert.equal(count(html, /class="on"/), 1);
   assert.deepEqual(DETAIL_SECTIONS.map((s) => s.label), ["Question", "Protocol", "Dataset", "Results", "History", "Links"]);
@@ -135,9 +133,9 @@ test("the landing with nothing read yet: no made-up numbers, the cards from comm
   assert.match(t, /scored runs|Every scored run/);
 });
 
-test("Results: eight sections in the nav's order, the two models with both v1-open numbers labelled", () => {
+test("Results: seven sections in the nav's order, the two models with both v1-open numbers labelled", () => {
   const html = render(createElement(Results, { me: visitor, howGood: HOW_GOOD, runs: RUNS, reports: REPORTS,
-    prospective: { models: PROSPECTIVE, sealed_after: "2026-10-12T13:17:51+00:00" }, early: { groups: [EARLY], sealed_after: "2026-10-12" } }),
+    early: { groups: [EARLY], sealed_after: "2026-10-12" } }),
     "/research/results");
   const order = RESULTS_SECTIONS.map((s) => html.indexOf(`id="${s.id}"`));
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
@@ -164,19 +162,19 @@ test("Results: eight sections in the nav's order, the two models with both v1-op
 
 test("Results with no feeds: every section is there and says it is reading or empty, never a number from nowhere", () => {
   const html = render(createElement(Results, { reports: new Map(), loading: false }), "/research/results");
-  for (const id of ["results-no-headline", "approaches-empty", "depth-empty", "scoreboard-empty", "advance-empty", "early-empty"]) {
+  for (const id of ["results-no-headline", "approaches-empty", "depth-empty", "scoreboard-empty", "early-empty"]) {
     assert.match(html, new RegExp(`data-testid="${id}"`), id);
   }
   assert.doesNotMatch(text(html), /59\.2|12,798 finds with/);
 });
 
 test("Benchmarks: the summary, the screen named by its test set, results by test set and every card", () => {
-  const html = render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS, prospective: PROSPECTIVE,
+  const html = render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS,
     early: [EARLY] }), "/research/benchmarks");
   const t = text(html);
   assert.match(t, /9 benchmarks/);
   assert.match(t, /Newest weeks · species top 1 59\.2%/);
-  assert.match(t, /Advance predictions paused since 19 October 2026/);
+  assert.match(t, /Retired on 15 December 2026\./);
   assert.doesNotMatch(t, /resolved 20 of 300|20 \/ 300/, "a base model's predictions are never the headline");
   assert.match(html, /data-testid="label-dev">Development screen/);
   assert.match(t, /Base-model screen Development screen MycoMap v1 validation subset \(664 queries\)/);
@@ -283,7 +281,7 @@ test("Benchmarks before the feeds answer: cards say why they have no number; the
   assert.equal(count(html, /data-testid="card-figure"/g), 0);
   assert.match(t, /The latest number could not be read just now\./);
   assert.match(t, /Sealed\. The analysis is frozen around the end of October 2026; the set closes once it holds 3,000 records or on 30 November 2026/);
-  assert.match(t, /Paused since 19 October 2026\. No records awaiting validation reach Vision from mycomap\.org/);
+  assert.match(t, /Retired on 15 December 2026\. mycomap\.org no longer holds records awaiting validation/);
   assert.doesNotMatch(t, /Newest weeks · species top 1/);
 });
 
@@ -420,8 +418,8 @@ test("the API page: endpoint count, quickstart, endpoint index, fields beside th
 const ALL_PAGES = () => [
   render(createElement(ResearchLanding, { me: visitor, howGood: HOW_GOOD, stats: STATS, runs: RUNS, reports: REPORTS, early: [EARLY] })),
   render(createElement(Results, { me: visitor, howGood: HOW_GOOD, runs: RUNS, reports: REPORTS,
-    prospective: { models: PROSPECTIVE, sealed_after: "2026-10-12T13:17:51+00:00" }, early: { groups: [EARLY], sealed_after: "2026-10-12" } }), "/research/results"),
-  render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS, prospective: PROSPECTIVE, early: [EARLY] }), "/research/benchmarks"),
+    early: { groups: [EARLY], sealed_after: "2026-10-12" } }), "/research/results"),
+  render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS, early: [EARLY] }), "/research/benchmarks"),
   render(createElement(Protocols, { me: visitor, howGood: HOW_GOOD, runs: RUNS, reports: REPORTS }), "/research/protocols"),
   render(createElement(Data, { me: visitor, stats: STATS, howGood: HOW_GOOD }), "/research/data"),
   render(createElement(ForResearchers, { me: visitor, howGood: HOW_GOOD, runs: RUNS, reports: REPORTS }), "/research/for-researchers"),
@@ -434,12 +432,12 @@ test("results by test set, not a contest: no page in Research says ours, our or 
 });
 
 test("Benchmarks: the summary's headings follow h1 → h2 → h3, and the advance card says why it has no number", () => {
-  const html = render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS, prospective: PROSPECTIVE, early: [EARLY] }), "/research/benchmarks");
+  const html = render(createElement(Benchmarks, { me: visitor, howGood: HOW_GOOD, runs: RUNS, early: [EARLY] }), "/research/benchmarks");
   const levels = [...html.matchAll(/<h([1-6])/g)].map((m) => Number(m[1]));
   for (let i = 1; i < levels.length; i++) assert.ok(levels[i] <= levels[i - 1] + 1, `h${levels[i - 1]} then h${levels[i]}`);
   const card = html.slice(html.indexOf('data-testid="benchmark-card-advance-predictions"'));
-  assert.match(text(card.slice(0, card.indexOf("</a>"))), /Paused Live Advance predictions .* Paused since 19 October 2026\. No records awaiting validation reach Vision/);
-  assert.match(html, /data-testid="pill-paused"/);
+  assert.match(text(card.slice(0, card.indexOf("</a>"))), /Retired Live Advance predictions .* Retired on 15 December 2026\. mycomap\.org no longer holds records awaiting validation/);
+  assert.match(html, /data-testid="pill-retired"/);
   // The how-good run is scored with the place and date recorded with each find (evaluate.context_of:
   // .org's coordinates, never shown), not its public place (Steve, 2026-11-22).
   assert.match(text(html), /Newest weeks: MycoMap Vision v1 on 12,798 finds, with each find's photos and the place and date recorded with it\./);
@@ -458,16 +456,12 @@ test("Benchmarks, the v1 validation card: the 224 px → 336 px step, paired, be
   assert.match(text(html), /experiments\/2026-10-18-v1-image-size\.md \(origin\/main 7ce997d\)/);
 });
 
-test("Results: paused advance predictions, no rate on too few, every early answer accounted for, and v1 val's size in one line", () => {
+test("Results: no advance predictions any more, every early answer accounted for, and v1 val's size in one line", () => {
   const html = render(createElement(Results, { me: visitor, howGood: HOW_GOOD, runs: RUNS, reports: REPORTS,
-    prospective: { models: PROSPECTIVE, sealed_after: "2026-10-12T13:17:51+00:00" },
     early: { groups: [{ ...EARLY, sealed: 7 }, { ...EARLY, context: "photos only", answers: 1502, left_out: { answered_after_verdict: 1496 } }], sealed_after: "2026-10-12" } }),
     "/research/results");
   const t = text(html);
-  assert.match(t, /Paused since 19 October 2026\. No records awaiting validation reach Vision from mycomap\.org, so nothing new is predicted, and the site's model, MycoMap Vision v1, has no predictions yet\./);
-  const adv = text(html.slice(html.indexOf('data-testid="advance-table"'), html.indexOf('data-testid="advance-note"')));
-  assert.doesNotMatch(adv, /25\.0%|60\.0%|55\.0%/, "20 resolved is too few for a rate");
-  assert.match(t, /No row has 30 resolved yet \(the most is 20\), so no rate is shown\./);
+  assert.doesNotMatch(t, /advance predictions|Predicted before the DNA name existed/i);
   assert.match(t, /7 counted, not scored: sealed test/);
   assert.match(t, /photos only: 1,502 answers kept, 1,496 of them given after the verdict\./);
   assert.match(t, /Release v1's validation split holds 13,354 records; scored with erratum r4 they are 12,874 finds, 12,798 of them with a species name/);

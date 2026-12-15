@@ -428,8 +428,8 @@ def test_a_page_that_fails_is_asked_again_after_a_pause():
     import requests
     slept = []
     s = Flaky([requests.ReadTimeout("slow"), Page(500)], page(seed_rows(), None, total=8))
-    rows, _ = nightly.fetch_pending("https://mycomap.org", "k" * 40, session=s, pauses=(30, 120),
-                                    sleep=slept.append, **QUIET)
+    rows, _ = nightly.fetch_green("https://mycomap.org", "k" * 40, session=s, pauses=(30, 120),
+                                  sleep=slept.append, **QUIET)
     assert len(rows) == 8 and s.calls == 3 and slept == [30, 120]
 
 
