@@ -7,14 +7,13 @@ import { showsMembersPages } from "@/lib/publicView";
 // tests/test_research_feeds.py), with the same query keys the rest of the site uses so a
 // visitor moving between pages reads each once.
 
-export const RESEARCH_FEEDS = ["/api/how-good", "/api/stats", "/api/scoreboard", "/api/prospective",
+export const RESEARCH_FEEDS = ["/api/how-good", "/api/stats", "/api/scoreboard",
                                "/api/early-answers", "/api/models", "/api/speed/daily", "/api/docs/v1.json"] as const;
 
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
 export const useHowGood = () => useQuery({ queryKey: ["how-good"], queryFn: api.howGood });
 export const useStats = () => useQuery({ queryKey: ["stats"], queryFn: api.stats });
 export const useScoreboard = () => useQuery({ queryKey: ["scoreboard"], queryFn: api.scoreboard });
-export const useProspective = () => useQuery({ queryKey: ["prospective"], queryFn: api.prospective });
 export const useEarly = () => useQuery({ queryKey: ["early-answers"], queryFn: api.earlyAnswers });
 export const useModels = () => useQuery({ queryKey: ["models"], queryFn: api.models });
 export const useSpeed = () => useQuery({ queryKey: ["speed-daily"], queryFn: api.speedDaily });

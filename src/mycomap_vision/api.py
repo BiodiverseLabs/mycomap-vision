@@ -347,9 +347,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                nightly_settings: "nightly.Settings | None" = None,
                nightly_fetch: Callable[[], tuple[list[dict], str]] | None = None,
                nightly_steps: "nightly.Steps | None" = None,
-               nightly_fetch_pending: Callable[[], tuple[list[dict], str]] | None = None,
                waiting_fetch: Callable[[str], dict] | None = None,
-               photo_fetcher: Callable[[], object] | None = None,
                paper_file: Path = PAPER_FILE,
                experiments_dir: Path | None = None,
                server_key: str | None | bool = True,
@@ -396,8 +394,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     `layer` (serve() passes it when MV_NIGHTLY is on): the nightly update's layer
     (nightly.py). `manifest_path` is then its manifest, the index adds its shards, and
     with `background` the nightly update runs on its schedule. `nightly_fetch`,
-    `nightly_fetch_pending`, `nightly_steps` and `photo_fetcher` replace the reads of
-    mycomap.org and iNat (tests); `waiting_fetch(since)` replaces the read of the records
+    and `nightly_steps` replace the reads of mycomap.org and iNat (tests); `waiting_fetch(since)` replaces the read of the records
     validated since the last night (nightly.fetch_green_since).
 
     `preload` (default: MV_PRELOAD) names models to load and index on a background
@@ -547,11 +544,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     def with_tagger(index_version: tuple, backbone: str | None = None) -> tuple:
         """An index version with the photo-type tagger in it, when one is served (the one
         `backbone` reads): a new tagger, like a new release, makes every kept answer not
-        current."""
+        current. So does a quick check that decides verdicts (MV_GATE_SCREEN), for a model
+        whose gate needs a second pass; one that only logs changes nothing."""
         tagger = tagger_for(backbone)
-        if tagger is None:
-            return index_version
-        return (*index_version, f"photo-tagger:{tagger.fingerprint()}")
+        if tagger is not None:
+            index_version = (*index_version, f"photo-tagger:{tagger.fingerprint()}")
+        if (screen_trial is not None and screen_trial.skipping and backbone in cross
+                and readers.base(backbone) == screen_trial.base):
+            index_version = (*index_version, f"gate-screen:{screen_trial.print_}"
+                                             f"/{screen_trial.check_every}")
+        return index_version
 
     def tagger_mark(payload: dict, backbone: str | None = None) -> dict:
         """A kept answer with the version of the tagger that made it (absent without one)."""
@@ -840,7 +842,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         identify_log = identifylog.IdentifyLog(identifylog.default_path(manifest_path),
                                                note=note)
     app.state.identify_log = identify_log
-    # The silent trial of a cheaper not-a-fungus check (MV_GATE_SCREEN_TRIAL): logs only.
+    # The quick not-a-fungus check ahead of the second pass (screentrial.py): MV_GATE_SCREEN
+    # skips the pass for photos it clears, MV_GATE_SCREEN_TRIAL only logs.
     screen_trial = screentrial.from_setting(note)
     app.state.screen_trial = screen_trial
     # Answers given an observation before its DNA verdict (early_answers.py; Steve,
@@ -1185,7 +1188,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             return {**full, "upload_matches": upload_meter.summary(),
                     "default_backbone": default_health(),
                     "identify_log": identify_log.state(),
-                    "gate_screen_trial": screen_trial.state() if screen_trial else None,
+                    "gate_screen": screen_trial.state() if screen_trial else None,
                     "run_links": run_store.summary() if run_store is not None else None}
         served, ready = served_backbones()
         known = {*limits.allowed_backbones, *ready, *(full["nightly"].get("layer") or {}),
@@ -1314,8 +1317,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     default_conflicts = limits.default_conflicts()
 
     def default_answering() -> tuple[str, str] | None:
-        """(backbone, method) of the model people get by default, as preloaded: the nightly
-        advance predictions and taxon counts answer with it. Unset MV_DEFAULT_BACKBONE: the
+        """(backbone, method) of the model people get by default, as preloaded: taxon
+        counts answer with it. Unset MV_DEFAULT_BACKBONE: the
         first preloaded spec, else the first ready backbone (as before). Set: that
         backbone's first preloaded spec, else it with the default method; None when it is
         not ready (refused, never another model)."""
@@ -1449,7 +1452,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     @app.get("/api/prospective")
     def prospective_report(request: Request):
-        """Advance predictions (prospective.report). Always cut at the paper's fixed seal
+        """Advance predictions (prospective.report), retired 2026-12-15:
+        those already saved. Always cut at the paper's fixed seal
         (research_public.SEAL), whatever MV_PROSPECTIVE_SEAL says: that setting only opens the
         review queues; no sealed-test score on any page before submission."""
         from . import prospective
@@ -1668,6 +1672,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         timer.add("decode_ms", time.monotonic() - start)
         return read
 
+    def screened(ident: Identifier) -> bool:
+        """Whether the quick check reads this model's own base vector, ahead of a gate that
+        needs a second pass."""
+        return (screen_trial is not None and getattr(ident, "gate", None) is not None
+                and getattr(ident, "gate_pass", None) is not None
+                and ident.base_name() == screen_trial.base)
+
     def embed_one(ident: Identifier, model, image) -> tuple:
         """One photo -> (its unit vector, float32; the gate's base vector or None when it is
         the vector itself or the gate can't run; the gate's verdict or None; its photo-type
@@ -1681,14 +1692,20 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         vecs, base = ident.encode(model, [prepare(image)])
         vector = normalise(vecs)[0].astype(np.float32)
         gate = getattr(ident, "gate", None)
-        # The gate's vector: the fork, or a second pass when it reads another base.
-        start = time.monotonic()
-        read = ident.gate_vectors([image], base) if gate is not None else None
-        second_ms = (time.monotonic() - start) * 1000
-        verdict = gate.judge(read)[0] if gate is not None and read is not None else None
-        if (screen_trial is not None and verdict is not None and base is not None
-                and read is not base and ident.base_name() == screen_trial.base):
-            screen_trial.record(ident.backbone, base[0], verdict, second_ms)   # logs only
+        # A gate on another base needs a second pass. A quick check on this pass's own base
+        # vector may clear the photo without it (screentrial.py); None: no such check here.
+        p_screen = (screen_trial.score(base[0]) if base is not None and screened(ident) else None)
+        if p_screen is not None and screen_trial.skips(p_screen, base[0]):
+            read, verdict = None, screen_trial.cleared(p_screen)
+            screen_trial.record(ident.backbone, p_screen)
+        else:
+            # The gate's vector: the fork, or a second pass when it reads another base.
+            start = time.monotonic()
+            read = ident.gate_vectors([image], base) if gate is not None else None
+            second_ms = (time.monotonic() - start) * 1000
+            verdict = gate.judge(read)[0] if gate is not None and read is not None else None
+            if p_screen is not None and verdict is not None:
+                screen_trial.record(ident.backbone, p_screen, verdict, second_ms)
         tagger = getattr(ident, "tagger", None)
         tag = tagger.tag(base)[0] if tagger is not None and base is not None else None
         second = np.asarray(read[0]) if read is not None and read is not base else None
@@ -2892,7 +2909,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             note(f"[feedback] specimen crops: {feedback.sync_crops(feedback_store, conn)}")
         read_name_changes(rebuild=False)   # .org's renames first: tonight counts only the rest
         fetch = nightly_fetch or (lambda: nightly.fetch_green(*org(), log=note))
-        fetch_pending = nightly_fetch_pending or (lambda: nightly.fetch_pending(*org(), log=note))
 
         def loaded(backbone: str):
             def get():
@@ -2928,17 +2944,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                 index_version(backbone, method, permission_view()), wait=None)
                 except Exception as e:  # noqa: BLE001 - the next identification retries
                     note(f"[nightly] rebuilding {spec} failed: {type(e).__name__}: {e}")
-        # Advance predictions with the model people get by default, on the index just
-        # rebuilt: what it says before the DNA answer, scored once the record turns green.
-        if nightly_settings.predict > 0 and warm.models:
-            answering = default_answering()
-            if answering is None:              # the named default isn't served: no stand-in
-                report["predictions"] = {"skipped": "the default model (MV_DEFAULT_BACKBONE) "
-                                                    f"is not served: {default_refusal()}"}
-                note(f"[nightly] advance predictions skipped: {report['predictions']['skipped']}")
-            else:
-                report["predictions"] = predict_pending_tonight(report["id"], fetch_pending,
-                                                                answering)
+        if screen_trial is not None:
+            try:
+                if line := screentrial.night_line(screentrial.log_path(), time.time()):
+                    note(line)
+            except Exception as e:  # noqa: BLE001 - a log line is never worth the night
+                note(f"[gate-screen] not counted: {type(e).__name__}: {e}")
         report["early_answers"] = score_early_answers_tonight()
         from . import daily_scores
         if daily_scores.computing():
@@ -3162,25 +3173,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         except Exception as e:  # noqa: BLE001 - the reference set is already updated
             note(f"[nightly] answered before the verdict failed: {type(e).__name__}: {e}")
             return {"error": f"{type(e).__name__}: {e}"[:500]}
-        finally:
-            own.close()
-
-    def predict_pending_tonight(run_id: int, fetch_pending,
-                                answering: tuple[str, str] | None = None) -> dict:
-        from .prospective import PhotoFetcher
-        backbone, method = answering or default_answering()
-
-        def served():
-            ident = indexes.get((backbone, method),
-                                index_version(backbone, method, permission_view()), wait=None)
-            with gpu_lock:
-                return ident, nightly.Locked(backbone_model(backbone), gpu_lock)
-        own = manifest.connect(manifest_path)
-        own.execute("pragma busy_timeout = 30000")
-        try:
-            return nightly.advance_predictions(own, run_id, fetch_pending, served,
-                                               (photo_fetcher or PhotoFetcher)(),
-                                               nightly_settings.predict, log=note)
         finally:
             own.close()
 

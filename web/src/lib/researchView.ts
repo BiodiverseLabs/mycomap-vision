@@ -3,7 +3,7 @@
 // committed source named where it is used; a part the server doesn't send is left out (or
 // said to be missing), never made up.
 
-import type { HowGood, ProspectiveModel, RunReport, ScoreRun, TopK as ApiTopK } from "./api";
+import type { HowGood, RunReport, ScoreRun, TopK as ApiTopK } from "./api";
 import { comparisons, groupRelease, incompleteRun, isExternal, standardOf, STANDARD_BANDS,
          type StandardScore } from "./compareView";
 import type { EarlyAnswersGroup } from "./api";
@@ -321,26 +321,12 @@ export function earlyFigures(groups: EarlyAnswersGroup[] | undefined): {
              afterVerdict: x.left_out?.answered_after_verdict ?? 0 })) };
 }
 
-/** The served model's advance-prediction row with the most records resolved (the one worth
- *  quoting), and how many predictions all rows hold. Only the served model is quoted (Steve,
- *  2026-10-26: a base model's 20 of 300 was the headline): null when it has no row, or when the
- *  served model isn't known. */
-export function prospectiveLead(models: ProspectiveModel[] | undefined, served: string | undefined):
-    { row: ProspectiveModel; predicted: number; rows: number } | null {
-  const mine = (models ?? []).filter((m) => m.backbone === served);
-  if (!served || !mine.length) return null;
-  const row = [...mine].sort((a, b) => b.resolved - a.resolved || b.predicted - a.predicted)[0];
-  return { row, predicted: models!.reduce((s, m) => s + m.predicted, 0), rows: models!.length };
-}
-/** Too few resolved to read a rate (the cards say so rather than show one). */
-export const TOO_FEW_RESOLVED = 30;
 
 // --- benchmarks: card numbers, facets and sort ----------------------------------------------
 
 export interface BenchmarkFeeds {
   howGood?: HowGood;
   runs?: ScoreRun[];
-  prospective?: ProspectiveModel[];
   early?: EarlyAnswersGroup[];
 }
 
@@ -353,8 +339,7 @@ export type CardFigure =
 
 export function cardFigure(b: Benchmark, f: BenchmarkFeeds): CardFigure | null {
   const h = b.headline;
-  // A paused benchmark shows why it is paused, not its last number.
-  if (!h || b.status === "paused") return null;
+  if (!h) return null;                    // a retired benchmark: its card says why
   const hg = f.howGood;
   const served = hg?.run ? modelParts(hg.run.backbone, hg.run.method) : null;
   const withPlace = hg?.run?.method.endsWith("+place") ? "photos + place and date" : "photos only";
@@ -378,15 +363,6 @@ export function cardFigure(b: Benchmark, f: BenchmarkFeeds): CardFigure | null {
       if (!zero) return null;
       return { kind: "count", big: nf(zero.n), caption: "finds whose species has no reference record",
                note: b.pending ? `${b.pending.lead} ${b.pending.text}` : "" };
-    }
-    case "prospective": {
-      const lead = prospectiveLead(f.prospective, hg?.run?.backbone);
-      if (!lead) return null;
-      const few = lead.row.resolved < TOO_FEW_RESOLVED;
-      return { kind: "count", big: nf(lead.row.resolved), of: `/ ${nf(lead.row.predicted)}`,
-               caption: `resolved so far (${modelParts(lead.row.backbone).name})`,
-               note: few ? `Too few resolved to read a rate. Predictions saved before the name existed: ${nf(lead.predicted)} across ${lead.rows} model rows.`
-                         : `Species top 1 ${pc(lead.row.species_top1)} on the ${nf(lead.row.resolved)} resolved.` };
     }
     case "early-answers": {
       const e = earlyFigures(f.early);

@@ -1,28 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { ArrowUpRight, Check, Lock } from "lucide-react";
-import type { EarlyAnswersGroup, HowGood, Me, ProspectiveModel, RunReport, ScoreRun } from "@/lib/api";
+import type { EarlyAnswersGroup, HowGood, Me, RunReport, ScoreRun } from "@/lib/api";
 import { comparisons, incompleteRun, standardOf, STANDARD_BANDS, companionBars } from "@/lib/compareView";
 import { BASE_MODEL_SCREEN, BENCHMARKS, cellDigits, startsFrom336, DATA_LABEL, DATA_ORDER, diffsHeading, MEASURE_LABEL, MEASURE_ORDER,
          resultCards, STATUS_LABEL, STATUS_ORDER, TEST_SET_RESULTS, valueCaption, type Benchmark, type BenchmarkStatus,
          type TestSetResults } from "@/lib/research";
 import { benchmarkFacetCounts, cardFigure, cardMeta, earlyFigures, filterBenchmarks, filterFromSearch,
-         filterToSearch, heatRows, historyLines, isFiltered, modelParts, NO_FILTER, nf, pc, prospectiveLead, pt,
+         filterToSearch, heatRows, historyLines, isFiltered, modelParts, NO_FILTER, nf, pc, pt,
          placeVsPhotos, approachGroups, shortDay, statusBar, toggle, topkValues, type BenchmarkFeeds,
          type BenchmarkFilter, type TopKRow } from "@/lib/researchView";
 import { BandBars, ChartCard, ChipRow, DepthHeatmap, DepthShareBars, DevLabel, InPageNav, Interim, KV,
          Pipeline, ResearchHero, ResearchShell, SearchBox, Section, SourceLine, StatusPill, Tile, Tiles,
          TopKChart, ValueBars } from "@/components/ResearchKit";
 import { MODEL_CREDIT_LINE } from "@/lib/publicView";
-import { useEarly, useHowGood, useMe, useProspective, useRunReports, useScoreboard } from "@/components/researchQueries";
+import { useEarly, useHowGood, useMe, useRunReports, useScoreboard } from "@/components/researchQueries";
 
 // Research > Benchmarks and each benchmark's page (Steve, 2026-10-25: the approved redesign).
 // The list's text and facets are lib/research.ts BENCHMARKS; every number on a card is read
-// from the public feeds (/api/how-good, /api/scoreboard, /api/prospective, /api/early-answers).
+// from the public feeds (/api/how-good, /api/scoreboard, /api/early-answers).
 // The summary's base-model screen and results by test set quote committed research entries.
 
 export const STATUS_SWATCH: Record<BenchmarkStatus, string> = {
-  running: "#7FAE34", partial: "#c27c2e", paused: "#a8968a", sealed: "#2f241b", planned: "#cfc3b6", history: "#e8e1d8",
+  running: "#7FAE34", partial: "#c27c2e", sealed: "#2f241b", planned: "#cfc3b6", history: "#e8e1d8", retired: "#a8968a",
 };
 
 export interface BenchmarksData extends BenchmarkFeeds { me?: Me | null; loading?: boolean }
@@ -31,9 +31,8 @@ function useFeeds() {
   const me = useMe();
   const howGood = useHowGood();
   const board = useScoreboard();
-  const prospective = useProspective();
   const early = useEarly();
-  return { me: me.data, howGood: howGood.data, runs: board.data?.runs, prospective: prospective.data?.models,
+  return { me: me.data, howGood: howGood.data, runs: board.data?.runs,
            early: early.data?.groups, loading: howGood.isLoading || board.isLoading };
 }
 
@@ -78,14 +77,10 @@ function Glance({ d }: { d: BenchmarksData }) {
   const depth = d.howGood?.species_by_depth ?? [];
   const lo = depth.find((b) => b.band === "1-4"), hi = depth.find((b) => b.band === "100+");
   const run = d.howGood?.run;
-  const lead = prospectiveLead(d.prospective, run?.backbone);
-  const advance = BENCHMARKS.find((b) => b.slug === "advance-predictions");
   const e = earlyFigures(d.early);
   const lines: [string, string][] = [];
   if (s?.top1 != null) lines.push(["Newest weeks · species top 1", pc(s.top1)], ["Newest weeks · species top 5", pc(s.top5)]);
   if (lo?.top1 != null && hi?.top1 != null) lines.push(["Rare species · 1-4 → 100+ records", `${pt(lo.top1)} → ${pc(hi.top1)}`]);
-  if (advance?.status === "paused") lines.push(["Advance predictions", advance.lastRun ?? STATUS_LABEL.paused]);
-  else if (lead) lines.push(["Advance predictions · resolved", `${nf(lead.row.resolved)} of ${nf(lead.row.predicted)}`]);
   if (e) lines.push(["Answered before the verdict · kept", nf(e.answers)]);
   lines.push(["Sealed test", "opens once, after the freeze"]);
   return (
@@ -105,7 +100,7 @@ function Glance({ d }: { d: BenchmarksData }) {
         {lines.map(([k, v]) => <div key={k} className="gl"><span>{k}</span><b>{v}</b></div>)}
       </div>
       <p className="small mt-2.5">{run && s ? `Newest weeks: ${modelParts(run.backbone).name} on ${nf(s.n)} finds, ${run.method.endsWith("+place") ? "with each find's photos and the place and date recorded with it" : "photos only"}. ` : ""}Every setting is chosen on the validation split; the sealed test is opened once.</p>
-      <SourceLine parts={["research.ts BENCHMARKS (statuses)", run ? "/api/how-good" : null, lead ? "/api/prospective" : null, e ? "/api/early-answers" : null]} />
+      <SourceLine parts={["research.ts BENCHMARKS (statuses)", run ? "/api/how-good" : null, e ? "/api/early-answers" : null]} />
     </div>
   );
 }
@@ -280,7 +275,7 @@ function BenchmarkGrid({ d, filter, onFilter }: { d: BenchmarksData; filter: Ben
         <p className="small py-8 text-center" data-testid="benchmarks-none">No benchmark matches. <button type="button" className="clear" onClick={clear}>Clear filters</button></p>
       )}
       <SourceLine label="Facets" parts={["research.ts BENCHMARKS: measures, data, size, lastRun, headline (run + metric)",
-                                        "Numbers: /api/how-good, /api/scoreboard, /api/prospective, /api/early-answers"]} />
+                                        "Numbers: /api/how-good, /api/scoreboard, /api/early-answers"]} />
     </>
   );
 }
@@ -448,15 +443,6 @@ function DetailTiles({ b, d }: { b: Benchmark; d: BenchmarkDetailData }) {
     const zero = h?.species_by_depth?.find((x) => x.band === "0");
     return zero ? <Tiles testId="detail-tiles"><Tile highlight value={nf(zero.n)} label="finds whose species has no reference record" note={`of ${nf(h?.top_k?.species?.n)} finds with a species`} /></Tiles> : null;
   }
-  if (m === "prospective") {
-    const lead = prospectiveLead(d.prospective, h?.run?.backbone);
-    return lead && b.status !== "paused" ? (
-      <Tiles testId="detail-tiles">
-        <Tile highlight value={nf(lead.predicted)} label="predictions saved before the name existed" note={`${lead.rows} model rows`} />
-        <Tile value={nf(lead.row.resolved)} label="resolved so far" note={modelParts(lead.row.backbone).name} />
-      </Tiles>
-    ) : null;
-  }
   if (m === "early-answers") {
     const e = earlyFigures(d.early);
     return e ? (
@@ -566,14 +552,6 @@ function ResultsSection({ b, d }: { b: Benchmark; d: BenchmarkDetailData }) {
         )}
       </>
     );
-  } else if (m === "prospective") {
-    const rows = d.prospective ?? [];
-    body = rows.length ? (
-      <div className="mt-3.5"><ValueBars labelWidth={220} rows={rows.map((r) => {
-        const p = modelParts(r.backbone, r.method);
-        return { label: p.name, sub: p.detail, frac: r.predicted ? r.resolved / r.predicted : 0, text: `${nf(r.resolved)} of ${nf(r.predicted)} resolved`, color: "var(--s1)", tip: `${p.name}|${nf(r.resolved)} of ${nf(r.predicted)} resolved` };
-      })} /><SourceLine parts={["/api/prospective"]} /></div>
-    ) : null;
   } else if (m === "early-answers") {
     const e = earlyFigures(d.early);
     body = e ? <p className="mt-3.5 text-base">{nf(e.scored)} of {nf(e.answers)} answers scored so far; {nf(e.awaiting)} await their verdict. <Link href="/research/results#early" className="text-[#4f7a16] underline">The full table →</Link></p> : null;

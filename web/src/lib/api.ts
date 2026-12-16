@@ -473,22 +473,6 @@ async function errorText(res: Response): Promise<string> {
   }
 }
 
-export interface ProspectiveModel {
-  backbone: string;
-  method: string;
-  predicted: number;
-  resolved: number;
-  family_top1: number | null;
-  genus_top1: number | null;
-  species_top1: number | null;
-  mean_species_confidence: number | null;
-  /** Predictions whose records were first validated after the paper's sealed-test cut:
-   *  counted, but how they fared stays hidden until the test is opened. */
-  sealed?: number;
-  model_version?: string | null;
-  serving_release?: string | null;
-}
-
 /** One cell row of the answered-before-the-verdict table: top 1/3/5/10 rates; top 10 only
  *  over answers kept ten deep (`n_top10`). */
 export interface EarlyTopK {
@@ -1304,7 +1288,6 @@ export const api = {
     const body = await res.json().catch(() => ({}));
     return typeof body.next === "string" ? body.next : "/";
   },
-  prospective: () => getJson<{ models: ProspectiveModel[]; sealed_after?: string | null }>("/api/prospective"),
   /** Answers given before the DNA verdict, scored once the record turned green (aggregates). */
   earlyAnswers: () => getJson<{ groups: EarlyAnswersGroup[]; sealed_after: string }>("/api/early-answers"),
   /** Held-out benchmark results imported on the server (aggregates only). */

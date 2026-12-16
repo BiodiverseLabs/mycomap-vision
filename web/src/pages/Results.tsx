@@ -1,31 +1,30 @@
 import { useState } from "react";
-import type { EarlyAnswersGroup, HowGood, Me, ModelsInfo, ProspectiveModel, RunReport, ScoreRun,
+import type { EarlyAnswersGroup, HowGood, Me, ModelsInfo, RunReport, ScoreRun,
               SpeedDay } from "@/lib/api";
 import { companionBars, scoreboardSections, standardOf, STANDARD_BANDS } from "@/lib/compareView";
 import { utcDay, V1_VAL_COUNTS } from "@/lib/datasetReleases";
 import { MODEL_CREDIT_LINE, modelName, V1_OPEN_DATA } from "@/lib/publicView";
 import { GENUS_LABEL, GENUS_SCORING, OPEN_REFERENCE, pointsDiff, REFERENCE_LABEL, TWO_MODELS, type TopK } from "@/lib/twoModels";
 import { APPROACHES } from "@/lib/approaches";
-import { ADVANCE_PAUSED_SINCE, BENCHMARKS } from "@/lib/research";
 import { approachGroups, comparisonRows, earlyFigures, heatRows, historyLines, modelParts, nameRuleRows, nf, pc, pt,
-         releaseGroups, scoreLines, shortDay, TOO_FEW_RESOLVED, topkValues, type TopKRow } from "@/lib/researchView";
+         releaseGroups, scoreLines, shortDay, topkValues, type TopKRow } from "@/lib/researchView";
 import { ChartCard, DepthHeatmap, DepthShareBars, InPageNav, PairedDiff, ResearchHero, ResearchShell,
          Section, SourceLine, StatusPill, Tile, Tiles, TopKChart, ValueBars, KLegend } from "@/components/ResearchKit";
 import { PermissionBox } from "@/components/Explainer";
 import { AnsweredBeforeVerdictCard } from "@/components/AnsweredBeforeVerdict";
-import { useEarly, useHowGood, useMe, useModels, useProspective, useRunReports, useScoreboard,
+import { useEarly, useHowGood, useMe, useModels, useRunReports, useScoreboard,
          useSpeed } from "@/components/researchQueries";
 
 // Research > Results (Steve, 2026-10-25: the approved redesign). One page, eight sections
 // behind a sticky in-page nav; every comparison scores its models on exactly the same finds.
 // Numbers: /api/how-good, /api/scoreboard and its run reports (standard summary),
-// /api/prospective, /api/early-answers, /api/models, /api/speed/daily; the two models from
+// /api/early-answers, /api/models, /api/speed/daily; the two models from
 // lib/twoModels.ts (a committed research-repo file: no v1-open scoreboard run exists).
 
 export const RESULTS_SECTIONS = [
   { id: "headline", label: "Headline" }, { id: "two", label: "The two models" },
   { id: "approaches", label: "Approaches compared" }, { id: "depth", label: "Reference depth" },
-  { id: "scoreboard", label: "Scoreboard" }, { id: "advance", label: "Advance predictions" },
+  { id: "scoreboard", label: "Scoreboard" },
   { id: "early", label: "Before the DNA verdict" }, { id: "models", label: "Models in use" },
 ];
 
@@ -34,7 +33,6 @@ export interface ResultsData {
   howGood?: HowGood;
   runs?: ScoreRun[];
   reports: Map<number, RunReport>;
-  prospective?: { models: ProspectiveModel[]; sealed_after?: string | null };
   early?: { groups: EarlyAnswersGroup[]; sealed_after: string };
   models?: ModelsInfo;
   speed?: SpeedDay[];
@@ -45,7 +43,6 @@ export function ResultsPage() {
   const me = useMe();
   const howGood = useHowGood();
   const board = useScoreboard();
-  const prospective = useProspective();
   const early = useEarly();
   const models = useModels();
   const speed = useSpeed();
@@ -57,7 +54,7 @@ export function ResultsPage() {
   const { reports } = useRunReports(ids);
   return (
     <Results me={me.data} howGood={howGood.data} runs={board.data?.runs} reports={reports}
-             prospective={prospective.data} early={early.data} models={models.data} speed={speed.data?.days}
+             early={early.data} models={models.data} speed={speed.data?.days}
              loading={board.isLoading || howGood.isLoading} />
   );
 }
@@ -72,7 +69,6 @@ export function Results(d: ResultsData) {
       <Approaches d={d} />
       <Depth d={d} />
       <Scoreboard d={d} />
-      <Advance d={d} />
       <Early d={d} />
       <ModelsInUse d={d} />
     </ResearchShell>
@@ -375,55 +371,12 @@ function Scoreboard({ d }: { d: ResultsData }) {
   );
 }
 
-function Advance({ d }: { d: ResultsData }) {
-  const rows = d.prospective?.models ?? [];
-  const sealed = rows.reduce((n, r) => n + (r.sealed ?? 0), 0);
-  const maxPredicted = Math.max(1, ...rows.map((r) => r.predicted));
-  const resolvedMax = Math.max(...rows.map((r) => r.resolved), 0);
-  const rate = (r: ProspectiveModel, v: number | null | undefined) => (v == null || r.resolved < TOO_FEW_RESOLVED ? "–" : pc(v));
-  const served = d.howGood?.run?.backbone;
-  return (
-    <Section id="advance" band kicker="6 · Advance predictions" title="Predicted before the DNA name existed"
-             lead="Records with a sequence but no validation yet are identified now; when they turn green, the saved answer is checked against the DNA name.">
-      {BENCHMARKS.find((b) => b.slug === "advance-predictions")?.status === "paused" && (
-        <p className="small mb-2.5" data-testid="advance-paused"><b style={{ color: "var(--ink)" }}>Paused since {utcDay(ADVANCE_PAUSED_SINCE)}.</b>{" "}
-          No records awaiting validation reach Vision from mycomap.org, so nothing new is predicted
-          {served && !rows.some((r) => r.backbone === served) ? `, and the site's model, ${modelParts(served).name}, has no predictions yet` : ""}.
-          {" "}The rows below were saved earlier, and are scored as their records turn green.</p>
-      )}
-      {!rows.length ? <p className="small" data-testid="advance-empty">{d.prospective ? "None yet." : "Reading…"}</p> : (
-        <div className="tcard" data-testid="advance-table"><div className="scrollx"><table className="dt">
-          <thead><tr><th className="l">Model · method</th><th>Predicted</th><th>Validated since</th><th>Species top 1</th><th>Genus</th><th>Family</th><th>Stated confidence</th></tr></thead>
-          <tbody>{rows.map((r) => {
-            const p = modelParts(r.backbone, r.method);
-            return (
-              <tr key={`${r.backbone}/${r.method}`}>
-                <td className="l"><b>{p.name}</b><small>{p.detail}</small></td><td>{nf(r.predicted)}</td>
-                <td><div className="flex items-center justify-end gap-2">
-                  <span className="inline-block h-1.5 w-[70px] overflow-hidden rounded-[3px] bg-[#ebe4da]"><b className="block h-full" style={{ width: `${(100 * r.resolved) / maxPredicted}%`, background: "var(--s1)" }} /></span>{nf(r.resolved)}</div></td>
-                <td className="strong">{rate(r, r.species_top1)}</td><td>{rate(r, r.genus_top1)}</td>
-                <td>{rate(r, r.family_top1)}</td><td className="mut">{rate(r, r.mean_species_confidence)}</td>
-              </tr>
-            );
-          })}</tbody></table></div></div>
-      )}
-      {rows.length > 0 && (
-        <p className="small mt-2.5" data-testid="advance-note">
-          Records validated since {shortDay(d.prospective?.sealed_after)} form the paper's sealed test: their predictions are counted{sealed ? ` (${nf(sealed)})` : ""}, not scored here, until that test is opened.
-          {resolvedMax > 0 && resolvedMax < TOO_FEW_RESOLVED && ` No row has ${TOO_FEW_RESOLVED} resolved yet (the most is ${nf(resolvedMax)}), so no rate is shown.`}
-        </p>
-      )}
-      <SourceLine parts={["/api/prospective"]} />
-    </Section>
-  );
-}
-
 function Early({ d }: { d: ResultsData }) {
   const e = earlyFigures(d.early?.groups);
   const total = e ? e.askedBy.reduce((s, x) => s + x.n, 0) || 1 : 1;
   const anyScored = (d.early?.groups ?? []).some((g) => g.scored > 0);
   return (
-    <Section id="early" kicker="7 · Answered before the DNA verdict" title="Answers kept as given, scored when the record turns green"
+    <Section id="early" kicker="6 · Answered before the DNA verdict" title="Answers kept as given, scored when the record turns green"
              lead="When mycomap.org auto-validates a project, or someone identifies an observation from its link, Vision answers before the record has its DNA verdict.">
       {!e ? <p className="small" data-testid="early-empty">{d.early ? "None yet." : "Reading…"}</p> : (
         <>
@@ -476,7 +429,7 @@ function ModelsInUse({ d }: { d: ResultsData }) {
   const bases = (d.models?.backbones ?? []).filter((b) => !/-ft-/.test(b.backbone) && !b.backbone.startsWith("external:"));
   const last = d.speed?.[d.speed.length - 1];
   return (
-    <Section id="models" band kicker="8 · Models in use" title="What answers on the site today">
+    <Section id="models" band kicker="7 · Models in use" title="What answers on the site today">
       <div className="split2">
         {run ? (
           <div className="projcard" data-testid="served-model">

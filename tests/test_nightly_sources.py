@@ -12,12 +12,11 @@ def without_source(rows):
     return [{k: v for k, v in r.items() if k != "source"} for r in rows]
 
 
-@pytest.mark.parametrize("fetch", [nightly.fetch_green, nightly.fetch_pending])
-def test_a_feed_without_source_is_refused_as_such_not_read_as_unknown_records(fetch):
+def test_a_feed_without_source_is_refused_as_such_not_read_as_unknown_records():
     rows = without_source(seed_rows())
     with pytest.raises(nightly.NightlyRefused, match="lacks source") as e:
-        fetch("https://mycomap.org", "k" * 40,
-              session=Pages({"": page(rows, None, total=len(rows))}), **QUIET)
+        nightly.fetch_green("https://mycomap.org", "k" * 40,
+                            session=Pages({"": page(rows, None, total=len(rows))}), **QUIET)
     assert "nothing was changed" in str(e.value)
 
 

@@ -77,6 +77,15 @@ export interface ImportanceView {
   sequencing: boolean;
 }
 
+/** A Low can come with no reasons: no rule scored, so the panel says that instead of showing
+ *  a bare rating. Short of a confident species, it says what Low does not mean, as the
+ *  mobile app's card does. */
+export function nothingStandsOut(basis: string | undefined): string {
+  return basis === "species"
+    ? "Nothing about this species or place makes it a priority to collect."
+    : "Nothing stands out about the place. That does not mean it is not worth collecting.";
+}
+
 const LABEL = { high: "High", medium: "Medium", low: "Low" } as const;
 export const SHOWN_REASONS = 3;
 
@@ -93,7 +102,7 @@ export function importanceView(imp: ContextImportance | null | undefined): Impor
   return {
     pill: { label: LABEL[imp.level], level: imp.level },
     heading: imp.level === "low" ? "Probably not needed" : "Worth collecting?",
-    reasons: texts.slice(0, SHOWN_REASONS),
+    reasons: texts.length === 0 && imp.level === "low" ? [nothingStandsOut(imp.basis)] : texts.slice(0, SHOWN_REASONS),
     sequencing: imp.level !== "low",
   };
 }

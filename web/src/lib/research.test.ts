@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ADVANCE_PAUSED_SINCE, API_PATH, BASE_MODEL_SCREEN, BENCHMARKS, cellDigits, CITATIONS, DATA_LABEL, diffsHeading,
+import { ADVANCE_RETIRED_ON, API_PATH, BASE_MODEL_SCREEN, BENCHMARKS, cellDigits, CITATIONS, DATA_LABEL, diffsHeading,
          E33, isBarTabActive, isResearchPath, MEASURE_LABEL, MOVED, mustSignIn, PUBLIC_NAV, researchBar, researchNav,
          resultCards, SEALED_TEST, startsFrom336, STATUS_LABEL, STATUS_ORDER, TEST_SET_RESULTS, V1_IMAGE_SIZE, V1_PUBLISHED, valueCaption,
          type TestSetResults } from "./research";
@@ -85,7 +85,7 @@ test("the held-out benchmark says it is not the paper's test set", () => {
 
 test("v1-test is Sealed (Steve, 2026-10-25), last but planned and history in the status order", () => {
   assert.equal(STATUS_LABEL.sealed, "Sealed");
-  assert.deepEqual(STATUS_ORDER, ["running", "partial", "paused", "sealed", "planned", "history"]);
+  assert.deepEqual(STATUS_ORDER, ["running", "partial", "sealed", "planned", "history", "retired"]);
   const t = BENCHMARKS.find((b) => b.slug === "sealed-test")!;
   assert.equal(t.status, "sealed");
   assert.deepEqual(t.data, ["sealed"]);
@@ -468,14 +468,17 @@ test("Unknown species is partly measured: the v1 validation look named by its mo
   assert.match(b.pending!.text, /\(AUROC\) is scored on the sealed test/);
 });
 
-test("Advance predictions says it is paused, and why, while no records reach Vision", () => {
+test("Advance predictions says it is retired, and that many of its records had already been validated", () => {
   const b = BENCHMARKS.find((x) => x.slug === "advance-predictions")!;
-  assert.equal(b.status, "paused");
-  assert.equal(STATUS_LABEL.paused, "Paused");
-  assert.equal(ADVANCE_PAUSED_SINCE, "2026-10-19");
-  assert.equal(b.pending!.lead, "Paused since 19 October 2026.");
-  assert.match(b.pending!.text, /No records awaiting validation reach Vision from mycomap\.org/);
-  assert.equal(b.lastRun, "paused since 19 October 2026");
+  assert.equal(b.status, "retired");
+  assert.equal(STATUS_LABEL.retired, "Retired");
+  assert.equal(ADVANCE_RETIRED_ON, "2026-12-15");
+  assert.equal(b.pending!.lead, "Retired on 15 December 2026.");
+  assert.match(b.pending!.text, /no longer holds records awaiting validation/);
+  assert.match(b.pending!.text, /including all 20 that were scored here, turned out to have been validated already/);
+  assert.equal(b.headline, undefined, "no number is quoted from it");
+  assert.equal(b.results!.href, "/research/results#early", "its own Results section is gone");
+  assert.doesNotMatch(JSON.stringify(b), /#advance|could have seen the answer/);
 });
 
 test("the Results blurb names MycoMap Vision and the published models, not 'ours'", () => {
