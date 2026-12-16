@@ -354,17 +354,22 @@ test("a signed-out visitor reads the API page and the whole Research section, an
   assert.equal(mustSignIn(visitor, "/feedback"), false, "Human Feedback, read-only");
   assert.equal(mustSignIn(visitor, "/about"), false, "How it works, open to anyone");
   assert.equal(mustSignIn(visitor, "/get-involved"), false, "Get involved, open to anyone");
-  for (const page of ["/", "/get-involvedx", "/aboutx", "/feedbackx", "/researchx"]) {
+  for (const page of ["/get-involvedx", "/aboutx", "/feedbackx", "/researchx"]) {
     assert.equal(mustSignIn(visitor, page), true, page);
   }
 });
 
-test("of the pages whose link card crawlers may read, only Identify sends a signed-out person to sign in", () => {
+test("a newcomer sees the Identify page; a link that starts a find, and someone who signed in here before, sign in first", () => {
   // The server answers /, /about and /get-involved with the shell and its link-preview card
-  // (signin.SHARE_PAGES, linkcards.py); the app sends a signed-out person on from / only
-  // (How it works and Get involved are open to anyone).
+  // (signin.SHARE_PAGES, linkcards.py); all three are open to anyone to look at.
   const visitor = me("all", null);
-  assert.equal(mustSignIn(visitor, "/"), true, "/");
+  assert.equal(mustSignIn(visitor, "/"), false);
+  assert.equal(mustSignIn(visitor, "/", "?utm_source=forum"), false);
+  assert.equal(mustSignIn(visitor, "/", "", true), true, "signed in here before");
+  assert.equal(mustSignIn(visitor, "/", "?observation=inaturalist.org/observations/1"), true);
+  assert.equal(mustSignIn(visitor, "/", "?run=AAAAAAAAAAAAAAAA"), true);
+  assert.equal(mustSignIn(me("all", someone), "/", "", true), false, "signed in");
+  assert.equal(mustSignIn(undefined, "/", "", true), false, "not known yet");
   for (const page of ["/about", "/get-involved"]) {
     assert.equal(mustSignIn(visitor, page), false, page);
   }

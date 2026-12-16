@@ -81,7 +81,10 @@ SHARE_PAGES = ("/", "/about", "/get-involved")
 # even under /research: the paper draft and the experiment registry (the Experiments page
 # opens, and asks a signed-out visitor to sign in to read them).
 RESEARCH_PAGES = ("/models", "/data")
-RESEARCH_API = ("/api/stats", "/api/models", "/api/scoreboard", "/api/prospective",
+RESEARCH_API = (# The Identify page, open to look at (Steve, 2026-12-16): its example, the run
+                # MV_EXAMPLE_RUN names as its link already shows anyone.
+                "/api/example",
+                "/api/stats", "/api/models", "/api/scoreboard", "/api/prospective",
                 "/api/benchmarks", "/api/early-answers",
                 # How it works (a share page, open to anyone): its accuracy summary, never the
                 # sealed test (howgood.py), and the daily seconds per photo, averages only.

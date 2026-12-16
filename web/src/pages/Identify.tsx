@@ -45,7 +45,7 @@ import { keptLine, liveRuns, RUN_ID, runPath, runPhotos } from "@/lib/runLink";
 // The map (Leaflet) loads only when someone opens it: the Identify page stays light.
 const LocationPicker = lazy(() => import("@/components/LocationPicker"));
 import { identifyGate, LIKELY_COPY, SAFETY_LINE, SEQUENCING_URL } from "@/lib/publicView";
-import { capitalize, publicMethodLabel, publicModelName } from "@/lib/publicNames";
+import { capitalize, plainMethod, publicMethodLabel, publicModelName } from "@/lib/publicNames";
 import { SafetyNote } from "@/components/SafetyNote";
 import { canStartOver, startOver } from "@/lib/startOver";
 import { InatSuggestions } from "@/components/InatSuggestions";
@@ -990,7 +990,7 @@ function ModelPicker({ models, onChange }: {
   // it keeps its choices, and a second model to compare.
   const [open, setOpen] = useState(false);
   const summary = backbone && method
-    ? `${publicModelName(backbone)} · ${publicMethodLabel(method)}${secondKey && secondKey !== first ? " · and a second model" : ""}`
+    ? `${publicModelName(backbone)} · ${plainMethod(method)}${secondKey && secondKey !== first ? " · and a second model" : ""}`
     : null;
   return (
     <div data-testid="box-model">
@@ -1308,7 +1308,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
           {!photo && !gate.notFungus && <BestPerPhoto r={r} urls={urls} />}
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-[#A87146]/10 bg-[#faf9f7] px-4 py-2.5 text-xs text-muted-foreground sm:px-6">
-          <span>{publicModelName(r.model.backbone)} · {publicMethodLabel(r.model.method)}</span>
+          <span>{publicModelName(r.model.backbone)} · {plainMethod(r.model.method)}</span>
           <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-myco-green"
                   aria-expanded={details} onClick={() => setDetails(!details)} data-testid="button-model-details">
             {details ? "Hide details" : "About this answer"}
@@ -1319,6 +1319,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
                 {num(r.reference.records)} DNA-verified records · {num(r.reference.species)} names ·{" "}
                 {num(r.reference.photos)} photos
               </p>
+              <p>Scored by: {publicMethodLabel(r.model.method)}</p>
               <p>{publicNote(r.confidence_note)}</p>
             </div>
           )}

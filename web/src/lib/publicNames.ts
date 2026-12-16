@@ -128,5 +128,12 @@ export function publicMethodLabel(method: string): string {
   return PUBLIC_METHOD_LABEL[method] ?? method.replace(/\+/g, " + ");
 }
 
+/** What a model uses to answer, for the line under the photo box and under an answer (Steve,
+ *  2026-12-16: the scoring's own name means little to most people; the Model menu and the
+ *  Research pages still say it). */
+export function plainMethod(method: string): string {
+  return /(\+place|\+prior)$|^combined-max$/.test(method) ? "uses photos, place and date" : "uses photos only";
+}
+
 /** Sentence case, for menus and the start of a line. */
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

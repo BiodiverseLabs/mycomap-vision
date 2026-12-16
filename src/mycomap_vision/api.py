@@ -5030,7 +5030,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             headers = dict(NOT_INDEXED) if run_path("/" + path) else {}
             # The Identify page asks for its example result while its scripts still load, and
             # opens the way to iNat's photos early (Steve, 2026-10-26: load it with the page).
-            if path == "" and person(request) is not None and example_set():
+            if path == "" and example_set():
                 headers["Link"] = EXAMPLE_PRELOAD
             return HTMLResponse(shell, status_code=status, headers=headers or None)
 

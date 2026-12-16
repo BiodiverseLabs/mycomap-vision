@@ -531,10 +531,17 @@ def test_without_run_links_there_is_no_example(conn, tmp_path, monkeypatch):
     assert person(app, "user-1").get("/api/example").json() == {"run": None, "view": None}
 
 
-def test_the_example_route_needs_sign_in_like_the_identify_page(conn, tmp_path, monkeypatch):
+def test_a_newcomer_sees_the_example_but_signs_in_to_identify(conn, tmp_path, monkeypatch):
     app, _, _ = site(conn, tmp_path)
-    monkeypatch.setenv("MV_EXAMPLE_RUN", "A" * 16)
-    assert visitor(app).get("/api/example").status_code == 401
+    rid = identify(person(app, "user-1")).json()["run"]["id"]
+    monkeypatch.setenv("MV_EXAMPLE_RUN", rid)
+    newcomer = visitor(app)
+    body = newcomer.get("/api/example").json()
+    assert body["run"] == rid and body["view"]["mine"] is False
+    assert all("yours" not in r for r in body["view"]["results"]) and "inat" not in body["view"]
+    assert newcomer.post("/api/example").status_code in (401, 405)
+    assert identify(newcomer).status_code == 401
+    assert newcomer.get("/api/runs").status_code == 401
 
 
 def test_the_identify_page_starts_its_example_while_its_scripts_load(conn, tmp_path, monkeypatch):

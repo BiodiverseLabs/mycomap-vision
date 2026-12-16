@@ -6,6 +6,7 @@ import type { PublishedBenchmark } from "./compareView";
 import type { Experiment, ExperimentSummary } from "./experiments";
 import type { InatView } from "./inatSuggestions";
 import { modelName, modelTooltip, sendWaitingInLine } from "./publicView";
+import { rememberSignedIn } from "./visitor";
 
 export type Rank = "family" | "genus" | "species";
 export const RANKS: Rank[] = ["family", "genus", "species"];
@@ -1285,6 +1286,7 @@ export const api = {
   /** Where to go next: an open page, because a gated one would sign you straight back in. */
   async signOut(): Promise<string> {
     const res = await fetch("/auth/signout", { method: "POST" });
+    rememberSignedIn(false);
     const body = await res.json().catch(() => ({}));
     return typeof body.next === "string" ? body.next : "/";
   },

@@ -87,8 +87,12 @@ export const isResearchPath = (path: string) => path === "/research" || path.sta
  * it: signin.run_path). The server already sends them to sign in on a full page load; this
  * covers moving on inside the site. Never for the sign-in pages themselves, or a page shown
  * at one would loop. */
-export function mustSignIn(me: Me | null | undefined, path: string): boolean {
-  return !!me && me.signin === "all" && !me.user && !PUBLIC_PAGES.includes(path)
+export function mustSignIn(me: Me | null | undefined, path: string, search = "", signedInBefore = false): boolean {
+  if (!me || me.signin !== "all" || me.user) return false;
+  // Identify is open to look at (Steve, 2026-12-16), and asks for sign-in to identify. A link
+  // that starts something there, and someone who has signed in here before, go straight on.
+  if (path === "/") return signedInBefore || /[?&](observation|run)=/.test(search);
+  return !PUBLIC_PAGES.includes(path)
     && !isResearchPath(path) && path !== FEEDBACK_PATH && !isRunPath(path) && !path.startsWith("/auth/");
 }
 
