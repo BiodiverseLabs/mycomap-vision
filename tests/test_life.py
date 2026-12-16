@@ -399,19 +399,26 @@ def test_a_caller_can_turn_the_second_opinion_off(conn, tmp_path, monkeypatch):
     assert body["second_opinion"] is None and fake.sent == []
 
 
-def test_nothing_goes_to_inaturalist_for_a_token_that_names_no_member(conn, tmp_path, monkeypatch):
+def test_nothing_goes_to_inaturalist_for_a_credential_with_nobody_to_ask_as(conn, tmp_path, monkeypatch):
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
-    for who in (DEVELOPER, APP, ORG):
+    for who in (APP, ORG):
         assert ask(client, BEETLE, headers=who).json()["second_opinion"] is None
     assert fake.sent == []
 
 
-def test_a_developer_key_gets_it_once_mycomap_org_names_its_member(conn, tmp_path, monkeypatch):
+def test_a_developer_token_is_asked_for_by_its_id_never_by_a_member(conn, tmp_path, monkeypatch):
     org = FakeOrg()
-    org.answers[DEV_KEY]["uid"] = "member-9"
+    org.answers[DEV_KEY]["uid"] = "member-9"      # not sent today, and not used if it ever is
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11, org=org)
     assert ask(client, BEETLE).json()["second_opinion"]["status"] == "ok"
-    assert fake.sent[0]["org_user_id"] == "member-9"
+    assert fake.sent[0]["key_id"] == str(org.answers[DEV_KEY]["keyId"])
+    assert "org_user_id" not in fake.sent[0] and "member-9" not in str(fake.sent)
+
+
+def test_a_member_is_asked_for_by_their_id_and_no_token_id_goes_along(conn, tmp_path, monkeypatch):
+    fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
+    ask(client, BEETLE, headers=MEMBER)
+    assert fake.sent[0]["org_user_id"] == "member-7" and "key_id" not in fake.sent[0]
 
 
 def test_inaturalist_failing_or_slow_never_breaks_or_holds_the_answer(conn, tmp_path, monkeypatch):

@@ -129,9 +129,10 @@ def register(app: FastAPI, *, identifier: life.LifeIdentifier,
 
     def ask_inat(cred: "apiv1.Credential", images: list, request_id: str) -> list[Future] | None:
         """Sends the photos on while the model reads them. None: nobody to ask as."""
-        if inat is None or not cred.uid:
+        key_id = cred.key_id if cred.kind == "key" else None
+        if inat is None or not (cred.uid or key_id):
             return None
-        sent = [inat.forward(cred.uid, image, client_ref="life-" + request_id,
+        sent = [inat.forward(cred.uid, image, key_id=key_id, client_ref="life-" + request_id,
                              photo_ref=str(i + 1), full=True)
                 for i, image in enumerate(images[:INAT_PHOTOS])]
         return [f for f in sent if f is not None]
