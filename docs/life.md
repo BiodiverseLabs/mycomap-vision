@@ -59,7 +59,8 @@ the linked account of the member whose token it is, as under the fungus answers
 ([api.md](api.md) §3.3; mycomap.org's docs/inat-suggestions.md). `second_opinion.names`
 holds only what iNaturalist is confident of and the answer doesn't give, by the fungus answers'
 own rules: a species or genus at 70 or more, at most three. It is empty when iNaturalist agrees
-or isn't sure, and never changes `answer`.
+or isn't sure; `agrees_on` (`species`, `genus` or `null`) tells those apart. Neither changes
+`answer`.
 
 - It runs while Vision reads the photos. A finished answer waits for it 4 seconds at most.
 - No place goes with the photos, not the state either.

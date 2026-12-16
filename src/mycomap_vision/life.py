@@ -249,12 +249,16 @@ def summary(answer: dict | None, genus: dict | None) -> str:
 
 # --- iNaturalist beside it --------------------------------------------------------------------
 
-def second_opinion(bodies: list[dict | None], given: list[str]) -> dict:
+def second_opinion(bodies: list[dict | None], given: list[str], answer: dict | None = None,
+                   genus: dict | None = None) -> dict:
     """What iNaturalist suggests for the same photos that the answer doesn't `given`: confident
     disagreements only, by the fungus answers' own rules (inat_suggest.py: 70 or more, the best
     over the photos, no genus of a species already given, three at most; Steve, 2026-12-16:
     "as with fungi ... only be highlighted if it disagrees"). `score` is iNaturalist's own,
     0 to 100. No names when it agrees or isn't sure.
+
+    `agrees_on` tells those two apart: "species" or "genus" when iNaturalist is as confident of
+    the species answered, or of the likely genus; None otherwise.
 
     `bodies` are mycomap.org's answers for each photo, asked for in full: its own `candidates`
     hold fungi only."""
@@ -266,8 +270,14 @@ def second_opinion(bodies: list[dict | None], given: list[str]) -> dict:
     merged = inat.merge(asked)
     if merged is None:
         status = "not_connected" if inat.connect_needed(bodies) else "unavailable"
-        return {"source": "iNaturalist", "status": status, "names": []}
-    return {"source": "iNaturalist", "status": "ok", "names": [
+        return {"source": "iNaturalist", "status": status, "agrees_on": None, "names": []}
+    show_at, _ = inat.thresholds(merged)
+    sure = {c["taxon_id"] for b in asked if isinstance(b, dict) and b.get("status") == "ok"
+            for c in b["candidates"] if c["score"] >= show_at}
+    agrees = ("species" if answer and answer["rank"] == "species"
+              and answer["inat_taxon_id"] in sure
+              else "genus" if genus and genus["inat_taxon_id"] in sure else None)
+    return {"source": "iNaturalist", "status": "ok", "agrees_on": agrees, "names": [
         {"rank": c["rank"], "name": c["name"], "inat_taxon_id": c["taxon_id"],
          "score": c["score"], "label": c["label"]}
         for c in inat.lines(merged, {inat.name_key(n) for n in given})]}

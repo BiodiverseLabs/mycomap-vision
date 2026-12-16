@@ -96,7 +96,7 @@ LIFE_EXAMPLE = {
     "suggestions": [{"name": "Asclepias syriaca", "common_name": "common milkweed",
                      "inat_taxon_id": 47911, "kind": "plant", "recorded_there": True}],
     "message": None, "hint": None, "region": "IN",
-    "second_opinion": {"source": "iNaturalist", "status": "ok", "names": [
+    "second_opinion": {"source": "iNaturalist", "status": "ok", "agrees_on": "genus", "names": [
         {"rank": "species", "name": "Asclepias speciosa", "inat_taxon_id": 62292, "score": 82.0,
          "label": "iNaturalist suggests · 82%"}]},
     "model": {"name": "General names of life", "species": 128903,
@@ -209,8 +209,9 @@ def outline(enabled: dict[str, bool]) -> dict:
                      "`recorded_there` says whether iNaturalist has at least 10 records of it in "
                      "the `region`, and is `null` without one.",
                      "`second_opinion.names` holds what iNaturalist suggests for the same photos and "
-                     "this answer doesn't give: at most three names, each at 70 or more. It is empty "
-                     "when iNaturalist agrees or isn't sure, and never changes `answer`. It is asked "
+                     "this answer doesn't give: at most three names, each at 70 or more. `agrees_on` is "
+                     "`species` or `genus` when iNaturalist is as sure of the same one, else `null`. "
+                     "Neither ever changes `answer`. It is asked "
                      "with the token owner's own linked iNaturalist account. `status` is `ok`, "
                      "`not_connected` (link iNaturalist on mycomap.org) or `unavailable`; the whole "
                      "field is `null` when nobody was asked.",

@@ -152,6 +152,21 @@ def test_a_genus_it_can_t_be_sure_of_says_so():
 GIVEN = ["Asclepias syriaca", "Asclepias"]
 
 
+SYRIACA = {"rank": "species", "inat_taxon_id": 1}
+ASCLEPIAS = {"inat_taxon_id": 2}
+
+
+@pytest.mark.parametrize("species, genus, answer, agrees", [
+    (95.0, 99.0, SYRIACA, "species"),
+    (95.0, 99.0, {"rank": "genus", "inat_taxon_id": 2}, "genus"),   # no species was answered
+    (40.0, 99.0, SYRIACA, "genus"),
+    (40.0, 60.0, SYRIACA, None)])                                   # iNaturalist isn't sure
+def test_inaturalist_agreeing_is_told_apart_from_not_being_sure(species, genus, answer, agrees):
+    out = life.second_opinion([inat(("Asclepias syriaca", "species", species),
+                                    ("Asclepias", "genus", genus))], GIVEN, answer, ASCLEPIAS)
+    assert out["agrees_on"] == agrees and out["names"] == []
+
+
 def inat(*results, status="ok"):
     return {"status": status, "full_response": {"common_ancestor": None, "results": [
         {"taxon_id": i, "name": n, "rank": r, "score": s}
@@ -344,7 +359,9 @@ class FakeInat:
         return self.answer
 
 
-SAYS_11 = inat(("Taxon 11", "species", 82.0), ("Taxon 110", "genus", 91.0))
+SAYS_11 = {"status": "ok", "full_response": {"results": [
+    {"taxon_id": 11, "name": "Taxon 11", "rank": "species", "score": 82.0},
+    {"taxon_id": 110, "name": "Taxon 110", "rank": "genus", "score": 91.0}]}}
 SAYS_ELSE = inat(("Taxon 77", "species", 82.0))
 
 
@@ -367,7 +384,7 @@ def test_a_member_gets_inaturalist_s_opinion_from_their_own_account(conn, tmp_pa
 def test_an_inaturalist_that_agrees_says_nothing(conn, tmp_path, monkeypatch):
     _, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     assert ask(client, BEETLE, headers=MEMBER).json()["second_opinion"] == {
-        "source": "iNaturalist", "status": "ok", "names": []}
+        "source": "iNaturalist", "status": "ok", "agrees_on": "species", "names": []}
 
 
 def test_at_most_three_photos_go_to_inaturalist(conn, tmp_path, monkeypatch):
