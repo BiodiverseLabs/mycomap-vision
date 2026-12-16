@@ -127,6 +127,11 @@ def feedback_read_path(method: str, path: str) -> bool:
 SELF_CHECKED = ("/api/identify-log/first", "/api/daily-scores/internal")
 
 
+# What identifying posts to, and a photo sent ahead of it (heldphotos.py).
+IDENTIFY_API = ("/api/identify", "/api/identify/observation", "/api/identify/photo",
+                "/api/identify/photo/drop")
+
+
 def public_page(method: str, path: str) -> bool:
     """A page or shell file anyone may read (GET or HEAD only)."""
     return method in ("GET", "HEAD") and (
@@ -341,7 +346,7 @@ class SigninConfig:
         if self.dataset_public and method in ("GET", "HEAD") and path.startswith("/api/dataset/"):
             return False
         if self.mode == "identify":
-            return (method == "POST" and path in ("/api/identify", "/api/identify/observation")) or members_only(path)
+            return (method == "POST" and path in IDENTIFY_API) or members_only(path)
         return True
 
     def authorize_url(self, nonce: str) -> str:

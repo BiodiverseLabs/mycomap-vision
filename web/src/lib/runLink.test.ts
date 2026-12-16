@@ -16,7 +16,7 @@ test("a run's link is /r/ and its 16-character id, and nothing else counts as on
 test("a signed-out visitor opening a run's link is not sent to sign in; elsewhere they still are", () => {
   const visitor = { signin: "all" as const, user: null };
   assert.equal(mustSignIn(visitor, `/r/${ID}`), false);
-  assert.equal(mustSignIn(visitor, "/"), true);
+  assert.equal(mustSignIn(visitor, "/anything-else"), true);
   assert.equal(mustSignIn(visitor, `/r/${ID}/more`), true);
 });
 

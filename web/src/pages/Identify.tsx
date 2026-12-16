@@ -51,6 +51,7 @@ import { canStartOver, startOver } from "@/lib/startOver";
 import { InatSuggestions } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
 import { ContextPanel } from "@/components/ContextPanel";
+import { EarlyPhotos, lighterCopy } from "@/lib/earlyPhotos";
 import { inatForPage, newInatRef } from "@/lib/inatSuggestions";
 import { answerSpecies, bestPerPhoto, CONNECT_URL, othersHeading, yoursLine, yoursPanel } from "@/lib/yours";
 import {
@@ -93,6 +94,14 @@ export function IdentifyPage() {
     if (files.every((f) => found.has(f))) setWhere((w) => fillFromPhotos(w, files.map((f) => found.get(f))));
   }, [files, found]);
 
+  // Each photo is sent as it is added, so Identify has less to wait for (lib/earlyPhotos.ts).
+  const [early] = useState(() => new EarlyPhotos({
+    copy: lighterCopy, send: api.photoAhead, drop: api.dropPhotoAhead,
+  }));
+  useEffect(() => {
+    if (gate === "ready" && chosen.length) early.update(files, chosen);
+  }, [early, files, gate, chosen]);
+
   // The photos go with the request, so results keep pointing at the photos they scored
   // even if the picker changes afterwards.
   // A busy server answers "wait": the photos wait in line and the button says so.
@@ -102,7 +111,7 @@ export function IdentifyPage() {
   const run = useMutation({
     mutationFn: (sent: { where: Where; files: File[]; include?: number[]; inatRef?: string }) =>
       api.identify(sent.files, chosen, sent.where, (_attempt, seconds) => setWaiting(seconds), setSentPart,
-                   sent.include ?? [], sent.inatRef),
+                   sent.include ?? [], sent.inatRef, early),
     onMutate: () => setSentPart(null),
     onSettled: () => {
       setWaiting(null);
@@ -246,7 +255,9 @@ export function IdentifyPage() {
   });
   const identify = (
     <IdentifyButton count={files.length} pending={run.isPending} waiting={waiting != null && !viaLink}
-                    disabled={!files.length || !chosen.length || pending || gate === "checking"}
+                    disabled={!files.length || !chosen.length || pending || gate === "checking"
+                      // Their place and date, read here: a photo's copy no longer carries them.
+                      || !files.every((f) => found.has(f))}
                     onClick={startPhotos} />
   );
   const referencePhotos = models.data?.backbones.find((b) => chosen[0]?.startsWith(`${b.backbone}/`))

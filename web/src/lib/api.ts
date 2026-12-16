@@ -5,6 +5,7 @@ import type { Answered } from "./keptRun";
 import type { PublishedBenchmark } from "./compareView";
 import type { Experiment, ExperimentSummary } from "./experiments";
 import type { InatView } from "./inatSuggestions";
+import type { EarlyPhotos } from "./earlyPhotos";
 import { modelName, modelTooltip, sendWaitingInLine } from "./publicView";
 import { rememberSignedIn } from "./visitor";
 
@@ -1309,14 +1310,31 @@ export const api = {
   speedDaily: () => getJson<{ days: SpeedDay[] }>("/api/speed/daily"),
   /** The v1 / v2 dropdowns: newer models' scores since their training cut. */
   dailyScores: () => getJson<DailyScores>("/api/daily-scores"),
-  /** `onWait(attempt, seconds)`: the server was busy and the photos wait in line.
+  /** One photo sent as it is added, before Identify (earlyPhotos.ts): its token. */
+  async photoAhead(photo: File, models: string[]): Promise<string> {
+    const form = new FormData();
+    form.append("photo", photo);
+    form.append("models", models.join(","));
+    const res = await fetch("/api/identify/photo", { method: "POST", body: form });
+    if (!res.ok) throw new ApiError(res.status, await errorText(res));
+    return ((await res.json()) as { token: string }).token;
+  },
+  /** A photo taken back out: the server forgets it now rather than in half an hour. */
+  dropPhotoAhead(token: string): void {
+    void fetch("/api/identify/photo/drop", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }), keepalive: true,
+    }).catch(() => {});
+  },
+  /** `early`: the photos already on their way; they are named by token, and sent only when
+   *  the server no longer holds them. `onWait(attempt, seconds)`: the server was busy and the
+   *  photos wait in line.
    *  `onSent(fraction)`: how much of the photos has been sent, 0 to 1, for each try. */
   async identify(photos: File[], models: string[], where: Where = {},
                  onWait?: (attempt: number, seconds: number) => void,
-                 onSent?: (fraction: number) => void, include: number[] = [], inatRef?: string):
+                 onSent?: (fraction: number) => void, include: number[] = [], inatRef?: string,
+                 early?: EarlyPhotos):
       Promise<{ results: IdentifyResult[]; context_used: ContextUsed; run?: RunRef; inat?: InatView }> {
     const form = new FormData();
-    photos.forEach((p) => form.append("photos", p));
     form.append("models", models.join(","));
     // "Include anyway": photos counted though their type would leave them out.
     if (include.length) form.append("include", include.join(","));
@@ -1326,8 +1344,19 @@ export const api = {
     }
     if (where.observedOn) form.append("observed_on", where.observedOn);
     if (inatRef) form.append("inat_ref", inatRef);
-    const res = await sendWaitingInLine(
-      () => postWithProgress("/api/identify", form, onSent), onWait);
+    const post = (sent?: (fraction: number) => void) => sendWaitingInLine(
+      () => postWithProgress("/api/identify", form, sent), onWait);
+    const held = await early?.tokens(photos, onSent);
+    if (held) {
+      form.append("held", held.join(","));
+      const res = await post();
+      if (res.ok) return res.json();
+      // 409: no longer held (a restart, half an hour). Anything else is the answer.
+      if (res.status !== 409) throw new ApiError(res.status, await errorText(res));
+      form.delete("held");
+    }
+    (early ? await early.copies(photos) : photos).forEach((p) => form.append("photos", p));
+    const res = await post(onSent);
     if (!res.ok) throw new ApiError(res.status, await errorText(res));
     return res.json();
   },
