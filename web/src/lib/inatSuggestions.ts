@@ -17,7 +17,12 @@ export interface InatNotFungus {
   top?: { taxon_id: number; name: string; rank: string; score: number } | null;
   /** "iNaturalist suggests this may not be a fungus · 92%". */
   label: string;
+  /** What iNat says it is instead; null when that isn't known. */
+  named?: { name: string; rank: string; score: number | null; label: string } | null;
 }
+
+/** A name iNat is confident of that Vision gives too; `keys` are every name meaning it. */
+export interface InatGiven { name: string; rank: string; score: number; keys: string[] }
 
 /** One photo's full answer from iNat, as mycomap.org parsed it (the website's dropdown). */
 export interface InatFull {
@@ -33,7 +38,7 @@ export type InatConnect = "none" | "sign_in_only";
 export type InatView =
   | { pending: true; ref: string }
   | { pending?: undefined; connect?: InatConnect; lines: InatLine[]; not_fungus: InatNotFungus | null;
-      full: InatFull[] | null };
+      given?: InatGiven[]; full: InatFull[] | null };
 
 /** How long the page keeps asking, from Vision's answer (the server gives up at 12 s from
  *  the photos' arrival, so this is only a backstop), and how often. */
@@ -145,4 +150,41 @@ export function topRows(rows: InatRow[]): InatRow[] {
     .filter((r) => r.value != null && r.value > TOP_ROWS_ABOVE)
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
     .slice(0, TOP_ROWS);
+}
+
+// --- when iNat has nothing new (Steve, 2026-12-16: "if iNat agrees it should say so") ------
+
+/** As names are compared: case, spacing, quotes and a "cf." / "aff." don't count
+ *  (inat_suggest.name_key). */
+export function nameKey(name: string): string {
+  return name.replace(/["'\u2018\u2019\u201c\u201d]/g, "").trim().split(/\s+/).join(" ").toLowerCase()
+    .replace(/^(cf|aff)\.?\s+/, "").replace(/\s(cf|aff)\.?\s/, " ");
+}
+
+export type InatQuiet =
+  | { kind: "agrees"; rank: "species" | "genus"; score: number; species: string | null }
+  | { kind: "also"; name: string; rank: string; score: number }
+  | { kind: "unsure" };
+
+/** How iNat stands when it gives no name Vision doesn't: it agrees with the name at the top of
+ *  Vision's answer, or with its genus; it is sure of another name on Vision's list; or it isn't
+ *  sure of any. Null when there is something to show instead, or an older answer doesn't say. */
+export function inatQuiet(view: { lines: unknown[]; not_fungus: unknown; given?: InatGiven[] },
+                          headline: { name: string; rank: string } | null): InatQuiet | null {
+  if (view.lines.length || view.not_fungus || !view.given) return null;
+  const given = view.given;
+  if (!given.length) return { kind: "unsure" };
+  if (headline && headline.rank !== "family") {
+    const top = nameKey(headline.name);
+    const same = given.find((g) => g.rank === headline.rank && g.keys.includes(top));
+    if (same) return { kind: "agrees", rank: headline.rank as "species" | "genus", score: same.score, species: null };
+    const genus = top.split(" ")[0];
+    const within = given.find((g) => g.keys.some((k) => k.split(" ")[0] === genus));
+    // Another species than the one Vision answers is not agreement: say which.
+    if (within && (headline.rank === "genus" || within.rank === "genus")) {
+      return { kind: "agrees", rank: "genus", score: within.score, species: within.rank === "genus" ? null : within.name };
+    }
+  }
+  const { name, rank, score } = given[0];
+  return { kind: "also", name, rank, score };
 }

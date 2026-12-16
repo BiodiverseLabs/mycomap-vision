@@ -48,7 +48,7 @@ import { identifyGate, LIKELY_COPY, SAFETY_LINE, SEQUENCING_URL } from "@/lib/pu
 import { capitalize, plainMethod, publicMethodLabel, publicModelName } from "@/lib/publicNames";
 import { SafetyNote } from "@/components/SafetyNote";
 import { canStartOver, startOver } from "@/lib/startOver";
-import { InatSuggestions } from "@/components/InatSuggestions";
+import { InatSuggestions, VisionHeadline } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
 import { ContextPanel } from "@/components/ContextPanel";
 import { FOLD_ROW, PhoneFold, usePhone } from "@/components/PhoneFold";
@@ -57,7 +57,7 @@ import { inatForPage, newInatRef } from "@/lib/inatSuggestions";
 import { answerSpecies, bestPerPhoto, CONNECT_URL, othersHeading, yoursLine, yoursPanel } from "@/lib/yours";
 import {
   alsoPossible, answerFor, boxHints, breakdownLabel, breakdownOpen, confusedNote, coverageSummary, listedNames,
-  photoOnlyNote, placeLines, placeWarns, publicNote, usesPlace, type Answer, type Named,
+  photoOnlyNote, placeLines, placeWarns, publicNote, usesPlace, type Answer, type Named, answerPhotos, answerTitle,
 } from "@/lib/answer";
 import { shouldScrollTo, showPinnedBar, SINGLE_COLUMN_BELOW, waitingSteps, type Step } from "@/lib/phoneFlow";
 import { exampleView, homeStage } from "@/lib/identifyHome";
@@ -1287,7 +1287,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
-        {underAnswer}
+        <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
         {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}
@@ -1441,11 +1441,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
         </div>
       )}
       <p className="text-xs font-semibold uppercase tracking-wider text-[#4f7a43]">
-        {a.lookAlike
-          ? "Closest DNA-verified look-alike"
-          : photos === 1
-            ? "Best answer from one photo"
-            : `Best answer from ${shared ? "these" : "your"} ${photos} photos`}
+        {answerTitle(a)}
       </p>
       {h ? (
         <>
@@ -1460,7 +1456,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
             )}
           </div>
           <p className="mt-1 text-sm text-[#5c4a3a]">
-            {RANK_LABEL[h.rank]}
+            {answerPhotos(photos, shared)}
             {a.above.map((n) => (
               <span key={n.rank}>
                 {" · "}{RANK_LABEL[n.rank]} <span className={italic(n.rank)}>{n.name}</span>
@@ -1472,7 +1468,10 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
           <Facts n={h} extra={photoOnlyNote(r, h)} />
         </>
       ) : (
-        <p className="mt-1 text-2xl font-semibold text-[#2f2419]">No firm answer at any rank yet</p>
+        <>
+          <p className="mt-1 text-2xl font-semibold text-[#2f2419]">No firm answer at any rank yet</p>
+          <p className="mt-1 text-sm text-[#5c4a3a]">{answerPhotos(photos, shared)}</p>
+        </>
       )}
       {a.inPlay && (
         <div className={h ? "mt-4 border-t border-[#4f7a43]/15 pt-4" : "mt-3"} data-testid="text-in-play">

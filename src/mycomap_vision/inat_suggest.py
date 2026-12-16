@@ -10,7 +10,10 @@ and never puts iNat's answer in its own tables (identify log, early answers).
 What is shown, under Vision's answer and never before it:
 - at most three names iNat suggests that Vision's answer doesn't name (`lines`), each
   "iNaturalist suggests · 82%";
-- "iNaturalist suggests this may not be a fungus · 92%" when every photo says so;
+- when every photo says it may not be a fungus, what iNat says it is (Steve, 2026-12-16: "why
+  not show what it is suggesting?");
+- when there is neither, one quiet line on the website: iNat agrees, or isn't sure (`given`;
+  Steve, 2026-12-16);
 - on the website, iNat's full answer in a folded dropdown.
 An iNaturalist link on the website ("from a link") gets the same (Steve, 2026-10-26): the
 observation's photos as Vision read them, at most as many as an upload may have, with its
@@ -219,6 +222,44 @@ def lines(merged: dict | None, names: set[str], max_lines: int = MAX_LINES) -> l
     return out
 
 
+def given_names(merged: dict | None, names: set[str]) -> list[dict]:
+    """iNat's confident names that Vision gives too, best first: what `lines` leaves out
+    because it is no news. `keys` are every name meaning the taxon, so the page can tell
+    whether it is the name at the top of Vision's answer."""
+    show_at, _ = thresholds(merged)
+    out = []
+    for c in (merged or {}).get("candidates") or []:
+        keys = {name_key(n) for n in [c.get("name"), *(c.get("match_names") or [])]} - {""}
+        if c["score"] >= show_at and (keys & names or c.get("rank") == "genus" and any(
+                n.startswith(k + " ") for k in keys for n in names)):
+            out.append({"name": c.get("name"), "rank": c.get("rank"), "score": c["score"],
+                        "keys": sorted(keys)})
+    return out
+
+
+def not_fungus_named(merged: dict) -> dict | None:
+    """What iNat says a find that may not be a fungus is: its best species at the show
+    threshold over the photos, else its best genus, else the group its suggestions share,
+    without a score (iNat's score for that one is no percentage). None when iNat's full
+    answer isn't at hand."""
+    show_at, _ = thresholds(merged)
+    full = merged.get("full") or []
+    for rank in ("species", "genus"):
+        sure = [r for photo in full for r in photo.get("results") or []
+                if r.get("rank") == rank and r.get("in_scope") is False and r.get("name")
+                and isinstance(r.get("score"), (int, float)) and r["score"] >= show_at]
+        if sure:
+            best = max(sure, key=lambda r: r["score"])
+            return {"name": best["name"], "rank": rank, "score": best["score"],
+                    "label": f"iNaturalist suggests · {percent(best['score'])}%"}
+    shared = [(a["name"], a.get("rank")) for photo in full
+              if (a := photo.get("common_ancestor")) and a.get("name")]
+    if not shared:
+        return None
+    name, rank = max(shared, key=shared.count)
+    return {"name": name, "rank": rank, "score": None, "label": "iNaturalist suggests"}
+
+
 def shown(merged: dict | None, names: set[str], full: bool = True) -> dict | None:
     """What the page shows under Vision's answer, or None for nothing."""
     if merged is None:
@@ -228,8 +269,10 @@ def shown(merged: dict | None, names: set[str], full: bool = True) -> dict | Non
         nf = None
     view = {"lines": lines(merged, names),
             "not_fungus": ({**nf, "label": "iNaturalist suggests this may not be a fungus · "
-                                           f"{percent(nf.get('share') or 0)}%"}
+                                           f"{percent(nf.get('share') or 0)}%",
+                            "named": not_fungus_named(merged)}
                            if isinstance(nf, dict) else None),
+            "given": given_names(merged, names),
             "full": merged.get("full") if full else None}
     if not view["lines"] and not view["not_fungus"] and not view["full"]:
         return None

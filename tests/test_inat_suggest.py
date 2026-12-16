@@ -707,3 +707,45 @@ def test_a_name_vision_shows_at_5_percent_or_without_a_chance_counts_as_given():
                                                 {"name": "Boletus pinophilus", "confidence": 0.01}]}}}]
     assert inat_suggest.vision_names(vision) == {"amanita muscaria", "amanita pantherina",
                                                  "boletus edulis"}
+
+
+# --- when iNat has nothing new, and what it says a find is (Steve, 2026-12-16) ----------------
+
+def test_a_confident_name_vision_gives_too_is_kept_apart_so_the_page_can_say_inat_agrees():
+    merged = inat_suggest.merge([ok(cand(1, "Laetiporus sulphureus", 94, match=("Old name",)),
+                                    cand(2, "Russula emetica", 60))])
+    view = inat_suggest.shown({**merged, "full": [{"results": []}]}, {"old name", "russula emetica"})
+    assert view["lines"] == []
+    assert [g["name"] for g in view["given"]] == ["Laetiporus sulphureus"], "60 is not confident"
+    assert view["given"][0]["keys"] == ["laetiporus sulphureus", "old name"], "any name meaning it"
+
+
+def test_a_name_is_never_both_new_and_already_given():
+    merged = inat_suggest.merge([ok(cand(1, "Russula", 90, rank="genus"), cand(2, "Amanita muscaria", 80))])
+    view = inat_suggest.shown(merged, {"russula emetica"})
+    assert [x["name"] for x in view["lines"]] == ["Amanita muscaria"]
+    assert [x["name"] for x in view["given"]] == ["Russula"]
+
+
+def outside(name, rank, score, in_scope=False):
+    return {"taxon_id": 9, "name": name, "rank": rank, "score": score, "in_scope": in_scope}
+
+
+@pytest.mark.parametrize("results, name, label", [
+    ([outside("Leersia virginica", "species", 98.9), outside("Leersia", "genus", 99)],
+     "Leersia virginica", "iNaturalist suggests · 99%"),
+    ([outside("Quercus alba", "species", 40), outside("Quercus", "genus", 88)],
+     "Quercus", "iNaturalist suggests · 88%"),
+    ([outside("Quercus alba", "species", 30), outside("Fagales", "order", 95),
+      outside("Mycena", "genus", 75, in_scope=True)], "Fagaceae", "iNaturalist suggests")])
+def test_a_find_that_may_not_be_a_fungus_is_named_as_far_as_inat_is_sure(results, name, label):
+    full = {"common_ancestor": {"taxon_id": 3, "name": "Fagaceae", "rank": "family"},
+            "results": results}
+    merged = inat_suggest.merge([ok(not_fungus=NOT_FUNGUS, full=full)])
+    named = inat_suggest.shown(merged, set())["not_fungus"]["named"]
+    assert (named["name"], named["label"]) == (name, label)
+
+
+def test_without_inats_full_answer_the_warning_stands_alone():
+    view = inat_suggest.shown(inat_suggest.merge([ok(not_fungus=NOT_FUNGUS)]), set())
+    assert view["not_fungus"]["named"] is None and "may not be a fungus" in view["not_fungus"]["label"]

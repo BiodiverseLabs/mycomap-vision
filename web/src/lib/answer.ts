@@ -266,3 +266,15 @@ export function placeWarns(place: PlaceCue | undefined | null): boolean {
 export function placeLines(place: PlaceCue | undefined | null, inPlay: boolean): string[] {
   return inPlay && !placeWarns(place) ? [] : placeCue(place);
 }
+
+/** Whose answer it is and at what rank, over the headline (Steve, 2026-12-16), so it can't be
+ *  taken for iNaturalist's right below it. */
+export function answerTitle(a: { headline: { rank: string } | null; lookAlike: boolean }, model = "MycoMap Vision"): string {
+  if (a.lookAlike) return `Closest DNA-verified look-alike from ${model}`;
+  return a.headline ? `Likely ${a.headline.rank} from ${model}` : `Best answer from ${model}`;
+}
+
+/** The photos behind it, on the line under the name. `shared`: someone else's find. */
+export function answerPhotos(photos: number, shared = false): string {
+  return photos === 1 ? "From one photo" : `From ${shared ? "these" : "your"} ${photos} photos`;
+}

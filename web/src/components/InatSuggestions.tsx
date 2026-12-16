@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, ExternalLink, Loader2, X } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Loader2, X } from "lucide-react";
 import { api, inatApi } from "@/lib/api";
-import { CONNECT_TEXT, connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatState,
-         pollInterval, settledView, topRows, type InatConnect, type InatView } from "@/lib/inatSuggestions";
+import { CONNECT_TEXT, connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatQuiet, inatState,
+         pollInterval, settledView, topRows, type InatConnect, type InatQuiet, type InatView } from "@/lib/inatSuggestions";
+
+/** The name at the top of Vision's answer, which iNaturalist agrees with or not. */
+export const VisionHeadline = createContext<{ name: string; rank: string } | null>(null);
 
 const italic = (rank: string) => (rank === "species" || rank === "genus" ? "sci" : "");
 
@@ -17,7 +20,8 @@ function browserStorage(): Storage | null {
 }
 
 /** iNaturalist's suggestions, right under MycoMap Vision's answer, in its card (Steve,
- *  2026-12-15): names Vision doesn't give, and "may not be a fungus" when iNat is confident;
+ *  2026-12-15): names Vision doesn't give, what iNat says it is when it may not be a fungus,
+ *  and otherwise one quiet line, with no heading, that it agrees or isn't sure (2026-12-16);
  *  for a member whose iNat isn't connected, how to connect it. `initial` came with Vision's answer; with
  *  `visionFailed` there was none, so nothing shows until the server says how it stands
  *  (off, or no iNat account: nothing at all). */
@@ -54,22 +58,38 @@ export function InatSuggestions({ initial, visionFailed = false }: {
     );
   }
   if (view.connect) return <ConnectInat why={view.connect} />;
-  return <InatSecondOpinion view={view} visionFailed={visionFailed} />;
+  return <InatSecondOpinion view={view} />;
 }
 
 /** A strip of Vision's card, between its answer and what follows. */
 const STRIP = "border-b border-[#A87146]/10 px-4 py-4 sm:px-6";
 
-export function InatSecondOpinion({ view, visionFailed = false }: {
-  view: Extract<InatView, { lines: unknown }>; visionFailed?: boolean;
-}) {
+export function InatSecondOpinion({ view }: { view: Extract<InatView, { lines: unknown }> }) {
+  const quiet = inatQuiet(view, useContext(VisionHeadline));
+  const named = view.not_fungus?.named;
+  if (!view.not_fungus && view.lines.length === 0) {
+    return (
+      <section className={`${STRIP} space-y-2`} data-testid="section-inat-suggestions">
+        {quiet && <QuietLine q={quiet} />}
+        {view.full && view.full.length > 0 && <FullResponse view={view} />}
+      </section>
+    );
+  }
   return (
     <section className={`${STRIP} space-y-3`} data-testid="section-inat-suggestions">
       <h3 className="text-sm font-semibold text-[#4a3728]">Second opinion from iNaturalist</h3>
       {view.not_fungus && (
-        <p className="text-sm font-medium text-[#8a4b1f]" data-testid="text-inat-not-fungus">
-          {view.not_fungus.label}
-        </p>
+        <div className="text-sm">
+          {named && (
+            <p className="flex flex-wrap items-baseline gap-x-2" data-testid="row-inat-not-fungus">
+              <span className={`font-medium text-[#4a3728] ${italic(named.rank)}`}>{named.name}</span>
+              <span className="text-muted-foreground">{named.label}</span>
+            </p>
+          )}
+          <p className={`text-[#8a4b1f] ${named ? "" : "font-medium"}`} data-testid="text-inat-not-fungus">
+            {named ? "May not be a fungus" : view.not_fungus.label}
+          </p>
+        </div>
       )}
       {view.lines.length > 0 && (
         <ul className="space-y-1.5">
@@ -82,13 +102,27 @@ export function InatSecondOpinion({ view, visionFailed = false }: {
           ))}
         </ul>
       )}
-      {!view.not_fungus && view.lines.length === 0 && (
-        <p className="text-sm text-muted-foreground" data-testid="text-inat-nothing-new">
-          {visionFailed ? "No confident fungus name." : "No confident fungus name that MycoMap Vision didn't already give."}
-        </p>
-      )}
       {view.full && view.full.length > 0 && <FullResponse view={view} />}
     </section>
+  );
+}
+
+/** iNaturalist has no name to add: that it agrees, or isn't sure, in one line. */
+function QuietLine({ q }: { q: InatQuiet }) {
+  const score = q.kind === "unsure" ? "" : ` · ${Math.round(q.score)}%`;
+  return (
+    <p className="flex items-baseline gap-1.5 text-sm text-[#5c4a3a]" data-testid="text-inat-quiet">
+      {q.kind === "agrees" && <Check className="h-3.5 w-3.5 shrink-0 self-center text-[#4f7a43]" aria-hidden />}
+      {q.kind === "unsure" ? <span>iNaturalist isn't sure of a fungus name</span>
+        : q.kind === "also"
+          ? <span>iNaturalist suggests <span className={italic(q.rank)}>{q.name}</span>{score}, also on MycoMap Vision's list</span>
+          : (
+            <span>
+              iNaturalist agrees{q.rank === "genus" && " on the genus"}
+              {q.species && <> and suggests <span className="sci">{q.species}</span></>}{score}
+            </span>
+          )}
+    </p>
   );
 }
 

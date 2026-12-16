@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatForPage,
-         inatState, newInatRef, pollInterval, POLL_MS, settledView, topRows, type InatView } from "./inatSuggestions";
+         inatQuiet, inatState, newInatRef, pollInterval, POLL_MS, settledView, topRows, type InatView } from "./inatSuggestions";
 
 const SHOWN: InatView = {
   lines: [{ taxon_id: 1, name: "Russula emetica", rank: "species", score: 82.4, label: "iNaturalist suggests · 82%" }],
@@ -106,4 +106,33 @@ test("the dropdown shows the best 10 rows above 1% at first, over every photo; S
   assert.equal(all.length, 32);
   const sparse = fullRows([{ results: [{ name: "A", score: 40 }, { name: "B", score: 1 }, { name: "C", score: null }] }]);
   assert.deepEqual(topRows(sparse).map((r) => r.name), ["A"]);
+});
+
+const given = (name: string, rank: string, score: number, ...more: string[]) =>
+  ({ name, rank, score, keys: [name.toLowerCase(), ...more] });
+const quiet = (g: ReturnType<typeof given>[], headline: { name: string; rank: string } | null) =>
+  inatQuiet({ lines: [], not_fungus: null, given: g }, headline);
+
+test("iNat agrees only with the name at the top of Vision's answer, by any of its names", () => {
+  const top = { name: "Laetiporus sulphureus", rank: "species" };
+  assert.deepEqual(quiet([given("Laetiporus sulphureus", "species", 94)], top),
+    { kind: "agrees", rank: "species", score: 94, species: null });
+  assert.equal(quiet([given("Old name", "species", 94, "laetiporus sulphureus")], top)?.kind, "agrees");
+  // Sure of another species that Vision lists lower: not agreement, and not "isn't sure".
+  assert.deepEqual(quiet([given("Laetiporus cincinnatus", "species", 85)], top),
+    { kind: "also", name: "Laetiporus cincinnatus", rank: "species", score: 85 });
+});
+
+test("iNat agrees on the genus when that is as far as either goes", () => {
+  assert.deepEqual(quiet([given("Russula", "genus", 96)], { name: "Russula emetica", rank: "species" }),
+    { kind: "agrees", rank: "genus", score: 96, species: null });
+  assert.deepEqual(quiet([given("Russula emetica", "species", 82)], { name: "Russula", rank: "genus" }),
+    { kind: "agrees", rank: "genus", score: 82, species: "Russula emetica" });
+});
+
+test("iNat is 'not sure' only when it gave no confident name; a new name or a warning has no quiet line", () => {
+  assert.deepEqual(quiet([], null), { kind: "unsure" });
+  assert.equal(inatQuiet({ lines: [1], not_fungus: null, given: [] }, null), null);
+  assert.equal(inatQuiet({ lines: [], not_fungus: {}, given: [] }, null), null);
+  assert.equal(inatQuiet({ lines: [], not_fungus: null }, null), null, "an answer sent before this");
 });

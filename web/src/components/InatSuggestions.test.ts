@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConnectNote, InatSecondOpinion, InatSuggestions } from "./InatSuggestions";
+import { ConnectNote, InatSecondOpinion, InatSuggestions, VisionHeadline } from "./InatSuggestions";
 import { ResultCard } from "../pages/Identify";
 import { EXAMPLE_RUN } from "../lib/exampleRun.fixture";
 import type { InatView } from "../lib/inatSuggestions";
@@ -37,26 +37,51 @@ test("the section is labelled as iNaturalist's, with its names", () => {
   const h = html(createElement(InatSecondOpinion, { view: view({ lines: [LINE] }) }));
   assert.match(h, /Second opinion from iNaturalist/);
   assert.match(h, /Russula emetica/);
-  assert.doesNotMatch(h, /text-inat-nothing-new/);
+  assert.doesNotMatch(h, /text-inat-quiet/);
 });
 
-test("with no new name, the section says so beside the full response", () => {
-  const h = html(createElement(InatSecondOpinion, { view: view({ full: FULL }) }));
-  assert.match(h, /No confident fungus name that MycoMap Vision didn&#x27;t already give/);
+const GIVEN = { name: "Laetiporus sulphureus", rank: "species", score: 94.2, keys: ["laetiporus sulphureus"] };
+const under = (headline: { name: string; rank: string } | null, over: Partial<Shown>) =>
+  html(createElement(VisionHeadline.Provider, { value: headline },
+    createElement(InatSuggestions, { initial: view({ full: FULL, ...over }) })));
+
+test("when iNaturalist agrees, one quiet line says so, with no heading", () => {
+  const h = under({ name: "Laetiporus sulphureus", rank: "species" }, { given: [GIVEN] });
+  assert.match(h, /iNaturalist agrees · 94%/);
+  assert.doesNotMatch(h, /Second opinion from iNaturalist/);
   assert.match(h, /Full iNaturalist response/);
 });
 
-test("a not-a-fungus warning is never followed by 'no confident fungus name'", () => {
-  const h = html(createElement(InatSecondOpinion, {
-    view: view({ not_fungus: { share: 92, label: "iNaturalist suggests this may not be a fungus \u00b7 92%" }, full: FULL }) }));
-  assert.match(h, /may not be a fungus/);
-  assert.doesNotMatch(h, /text-inat-nothing-new/);
+test("when iNaturalist isn't sure, it says so rather than that it agrees", () => {
+  const h = under({ name: "Laetiporus", rank: "genus" }, { given: [] });
+  assert.match(h, /iNaturalist isn&#x27;t sure of a fungus name/);
+  assert.doesNotMatch(h, /agrees/);
 });
 
-test("when Vision failed, the section never says Vision gave a name", () => {
-  const h = html(createElement(InatSecondOpinion, { view: view({ full: FULL }), visionFailed: true }));
-  assert.match(h, /No confident fungus name\./);
-  assert.doesNotMatch(h, /Vision didn/);
+test("the result card hands iNaturalist's section the name at the top of Vision's answer", () => {
+  const h = html(createElement(ResultCard, {
+    r: EXAMPLE_RUN.results[0], urls: ["https://img/1.jpg"], photos: 3,
+    underAnswer: createElement(InatSuggestions, { initial: view({ given: [GIVEN], full: FULL }) }),
+  }));
+  assert.match(h, /iNaturalist agrees · 94%/);
+});
+
+test("the answer says it is MycoMap Vision's, at its rank, with the photos under the name", () => {
+  const h = html(createElement(ResultCard, { r: EXAMPLE_RUN.results[0], urls: ["https://img/1.jpg"], photos: 3 }));
+  assert.match(h, /Likely species from MycoMap Vision/);
+  assert.match(h, /From your 3 photos/);
+});
+
+test("a find that may not be a fungus shows what iNaturalist says it is", () => {
+  const nf = { share: 92, label: "iNaturalist suggests this may not be a fungus \u00b7 92%" };
+  const h = html(createElement(InatSecondOpinion, { view: view({ full: FULL, not_fungus: {
+    ...nf, named: { name: "Quercus", rank: "genus", score: 88, label: "iNaturalist suggests \u00b7 88%" } } }) }));
+  assert.match(h, /Second opinion from iNaturalist/);
+  assert.match(h, /Quercus<\/span>.*iNaturalist suggests · 88%.*May not be a fungus/);
+  assert.doesNotMatch(h, /this may not be a fungus/);
+  assert.doesNotMatch(h, /text-inat-quiet/);
+  // Without a name, the warning as it was.
+  assert.match(html(createElement(InatSecondOpinion, { view: view({ not_fungus: nf }) })), /this may not be a fungus · 92%/);
 });
 
 test("a member without iNaturalist connected sees how to connect it, with a way to close it", () => {

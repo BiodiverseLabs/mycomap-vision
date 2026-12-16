@@ -246,6 +246,6 @@ test("every answer surface on the site names its model", () => {
   assert.match(read("pages/Run.tsx"), /<ResultCard key=/);
   assert.match(read("pages/Run.tsx"), /answerModels\(r\.results\.map\(\(res\) => res\.model\?\.backbone\)\)/);
   // The home page's example answer, and a Human Feedback re-ask.
-  assert.match(read("components/IdentifyHome.tsx"), /data-testid="example-model">· \{view\.model\}/);
+  assert.match(read("components/IdentifyHome.tsx"), /data-testid="example-model">\{answerTitle\(\{[^}]*\}, view\.model\)\}/);
   assert.match(read("pages/Feedback.tsx"), /data-testid="text-reask-model">\{reaskModel\(r\.vision\)\}/);
 });

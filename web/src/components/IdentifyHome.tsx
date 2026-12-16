@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowRight, ArrowUpRight, BarChart3, Check, ChevronRight, CircleHelp, Dna } from "lucide-react";
 import { H2, H3, Kicker, Sub, Wrap } from "@/components/Explainer";
 import { VIEW_ART } from "@/components/ViewArt";
+import { answerPhotos, answerTitle } from "@/lib/answer";
 import { pct, RANKS, type HowGood, type Stats } from "@/lib/api";
 import { whyNumbers, type ExampleView } from "@/lib/identifyHome";
 import { PHOTO_CHECKLIST, SEQUENCING_URL } from "@/lib/publicView";
@@ -72,8 +73,8 @@ export function ExampleResult({ view, loading = false }: { view: ExampleView | n
           </div>
           <div className="border-y border-[#4f7a43]/15 bg-[#f1f6ec] px-4 py-3.5 text-[#4a3728]">
             <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[.08em] text-[#4f7a43]">
-              <span className={mark} aria-hidden>1</span>Best answer from these {view.count} photos
-              <span className="font-normal normal-case tracking-normal" data-testid="example-model">· {view.model}</span>
+              <span className={mark} aria-hidden>1</span>
+              <span data-testid="example-model">{answerTitle({ headline: view.headline, lookAlike: false }, view.model)}</span>
             </p>
             <div className="mt-1 flex items-center justify-between gap-2.5">
               <span className={`${italic(view.headline.rank)} text-[21px] font-semibold leading-tight text-[#2f2419] sm:text-[24px]`}>
@@ -84,7 +85,7 @@ export function ExampleResult({ view, loading = false }: { view: ExampleView | n
               )}
             </div>
             <p className="mt-1 text-[13px]">
-              {label(view.headline.rank)}
+              {answerPhotos(view.count, true)}
               {view.above.map((n) => (
                 <span key={n.rank}> · {label(n.rank)} <span className={italic(n.rank)}>{n.name}</span>{n.chance && ` ${n.chance}`}</span>
               ))}
