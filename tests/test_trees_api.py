@@ -128,7 +128,7 @@ def test_everyone_together_can_ask_only_so_often_in_a_day(conn, tmp_path, monkey
 def test_it_gives_way_to_fungus_identifications(client, monkeypatch):
     seen = []
 
-    def busy(interactive=True):
+    def busy(interactive=True, rank=None):
         seen.append(interactive)
         raise workqueue.Busy(30)
     monkeypatch.setattr(client.app.state.model_queue, "admit", busy)
@@ -142,7 +142,7 @@ def test_it_waits_behind_fungus_identifications_already_in_the_queue(client, mon
     run = queue.run
     monkeypatch.setattr(queue, "run", lambda job: (jobs.append(job), run(job))[1])
     assert ask(client, BEECH).status_code == 200
-    assert [job.interactive for job in jobs] == [False]
+    assert [(job.interactive, job.rank) for job in jobs] == [(False, workqueue.TREE)]
 
 
 def test_a_fungus_identification_waits_for_one_tree_photo_at_most(client, monkeypatch):

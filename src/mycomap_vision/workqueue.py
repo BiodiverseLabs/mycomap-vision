@@ -4,7 +4,8 @@ One worker answers identifications one batch at a time, holding the model lock (
 nightly update takes the same lock between batches). Three rules:
 
 - **Interactive first.** The website and app calls go ahead of developer and
-  by-observation calls (Steve, 2026-10-11); within each, first come first served.
+  by-observation calls (Steve, 2026-10-11), and treebarkid.com's visitors (trees_api.py)
+  go between the two (Steve, 2026-12-16); within each, first come first served.
 - **One photo at a time behind them.** A lower-priority find gives its photos as `steps`:
   the worker reads one, then looks at the queue again, so a person who arrives meanwhile
   waits for one photo and not for the whole find (mycomap.org's finds are about 15 s each;
@@ -42,6 +43,15 @@ class Busy(RuntimeError):
         self.wait_seconds = wait_seconds
 
 
+# Who goes first (Job.rank): a person identifying a fungus, a person identifying a tree, then
+# finds nobody is waiting on (developers', mycomap.org's by observation).
+PERSON, TREE, AUTOMATIC = 0, 1, 2
+
+
+def rank_of(interactive: bool) -> int:
+    return PERSON if interactive else AUTOMATIC
+
+
 @dataclass
 class Job:
     key: object                                     # jobs with the same key share a search
@@ -52,6 +62,7 @@ class Job:
                                                     # None: only embed (a photo sent ahead)
     finish: Callable[[np.ndarray, np.ndarray], dict]  # (vectors, their sims rows) -> answer
     interactive: bool = True
+    rank: int | None = None                         # None: from `interactive`
     # False: other work than a fungus identification (trees_api.py). Its time is left out of
     # the measured seconds the wait estimates and the speed chart are made from.
     measured: bool = True
@@ -66,6 +77,8 @@ class Job:
 
     def __post_init__(self):
         self.stepped = bool(self.steps)
+        if self.rank is None:
+            self.rank = rank_of(self.interactive)
 
     def to_read(self) -> int:
         """Photos still to embed."""
@@ -87,6 +100,7 @@ class ModelQueue:
         self._jobs: list[Job] = []
         self._running_photos = 0
         self._running_later = 0                     # photos left in a find read one at a time
+        self._running_rank = AUTOMATIC              # that find's
         self._busy = False                          # a batch is being answered
         self._last_seen: float | None = None        # last job arrived or finished (clock)
         self._cond = threading.Condition()
@@ -97,23 +111,23 @@ class ModelQueue:
 
     # --- the callers' side --------------------------------------------------------------
 
-    def ahead_seconds(self, interactive: bool = True) -> float:
+    def ahead_seconds(self, interactive: bool = True, rank: int | None = None) -> float:
         """Estimated seconds of work ahead of a new job of this kind."""
         with self._cond:
-            return self._ahead(interactive)
+            return self._ahead(rank_of(interactive) if rank is None else rank)
 
-    def _ahead(self, interactive: bool) -> float:
+    def _ahead(self, rank: int) -> float:
         photos = self._running_photos + sum(j.to_read() for j in self._jobs
-                                            if j.interactive or not interactive)
-        if not interactive:
+                                            if j.rank <= rank)
+        if rank >= self._running_rank:              # the find being read keeps its place
             photos += self._running_later
         if not photos:
             return 0.0
         return photos * self.embed_seconds + self.search_seconds
 
-    def admit(self, interactive: bool = True) -> None:
+    def admit(self, interactive: bool = True, rank: int | None = None) -> None:
         """Raise Busy when the work ahead would take longer than `max_wait`."""
-        wait = self.ahead_seconds(interactive)
+        wait = self.ahead_seconds(interactive, rank)
         if wait > self.max_wait:
             raise Busy(wait)
 
@@ -159,12 +173,13 @@ class ModelQueue:
         """The first job by priority, and the jobs waiting with the same key behind it
         (still by priority) up to max_batch_photos. A find with photos left to read one at
         a time (`steps`) comes alone, and joins no other's batch. Call holding _cond."""
-        ordered = sorted(self._jobs, key=lambda j: (not j.interactive, j.seq))
+        ordered = sorted(self._jobs, key=lambda j: (j.rank, j.seq))
         first = ordered[0]
         self._running_later = 0
         if first.steps:
             self._jobs.remove(first)
             self._running_photos, self._running_later = 1, len(first.steps) - 1
+            self._running_rank = first.rank
             return [first]
         batch, photos = [first], first.to_read()
         for j in ordered[1:]:

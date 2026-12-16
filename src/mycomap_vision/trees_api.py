@@ -1,13 +1,14 @@
 """POST /api/trees/identify: which tree is this? (trees.py), for treebarkid.com.
 
-Open to anyone, without an account, so it has limits of its own and runs behind every
-fungus identification:
+Open to anyone, without an account, so it has limits of its own. It runs behind everyone
+identifying a fungus and ahead of the finds nobody is waiting on, developers' and
+mycomap.org's by observation (Steve, 2026-12-16):
 
 - at most MAX_PHOTOS photos a request, MV_TREES_RATE requests per address (default 20 in
   600 s) and MV_TREES_DAILY for everyone together in a day (default 2000);
-- one photo in the model queue at a time, at low priority, so a fungus identification that
-  arrives waits for one tree photo at most; refused (503) while fungus identifications are
-  keeping the model busy.
+- one photo in the model queue at a time, so a fungus identification that arrives waits for
+  one tree photo at most, as a tree photo does for one of an automatic find's; refused
+  (503) while people identifying fungi keep the model busy.
 
 Nothing of a request is kept: not the photos, not where they were taken, not the answer.
 A photo's own location (EXIF) is never read into the answer; the caller may name a state or
@@ -134,7 +135,7 @@ def register(app: FastAPI, *, model_queue: "workqueue.ModelQueue",
             raise refuse(503, "busy with other trees; try again shortly", 10)
         try:
             try:
-                model_queue.admit(interactive=False)
+                model_queue.admit(interactive=False, rank=workqueue.TREE)
             except workqueue.Busy as e:
                 raise refuse(503, "busy; try again shortly", e.wait_seconds) from e
             wait = daily.check("all")
@@ -153,7 +154,8 @@ def register(app: FastAPI, *, model_queue: "workqueue.ModelQueue",
 
                 return model_queue.run(workqueue.Job(
                     key=identifier, photos=1, embed=embed,
-                    search=None, finish=lambda v, _: v, interactive=False, measured=False))
+                    search=None, finish=lambda v, _: v, interactive=False,
+                    rank=workqueue.TREE, measured=False))
 
             try:
                 # A job a photo, the next one queued when the last is done: a fungus

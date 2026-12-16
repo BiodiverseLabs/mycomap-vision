@@ -10,7 +10,7 @@ from test_models_and_scoreboard import Const, seed_two_species
 
 from mycomap_vision import apiv1
 from mycomap_vision.embed import embed_photos, photos_to_embed
-from mycomap_vision.workqueue import Busy, Job, ModelQueue
+from mycomap_vision.workqueue import TREE, Busy, Job, ModelQueue
 
 
 class Clock:
@@ -238,11 +238,12 @@ def find(q, photos, order, name="find", interactive=False, fail_at=None, timer=N
     return j
 
 
-def person(q, order, name="person"):
+def person(q, order, name="person", key="idx", **kw):
     def embed():
         order.append(name)
         return np.ones((1, 1), np.float32)
-    j = Job(key="idx", photos=1, embed=embed, search=lambda v: v.copy(), finish=lambda v, r: name)
+    j = Job(key=key, photos=1, embed=embed, search=lambda v: v.copy(), finish=lambda v, r: name,
+            **kw)
     j.seq, j.arrived = next(q._seq), q.clock()
     q._jobs.append(j)
     return j
@@ -333,3 +334,34 @@ def test_the_wait_ahead_counts_one_photo_for_a_person_and_the_whole_find_for_the
     q._take_batch()                                 # its first photo is being read
     assert q.ahead_seconds(interactive=True) == 1 * 2.0 + 1.0
     assert q.ahead_seconds(interactive=False) == 4 * 2.0 + 1.0
+
+
+def tree(q, order, name="tree"):
+    return person(q, order, name, key="trees", interactive=False, rank=TREE)
+
+
+def test_a_tree_visitor_goes_between_a_finds_photos_and_behind_a_person():
+    q, order = queue(), []
+    find(q, 3, order)
+
+    def arrive(n):
+        if n == 1:
+            tree(q, order)
+            person(q, order)
+    work(q, after=arrive)
+    assert order == ["find photo 0", "person", "tree", "find photo 1", "find photo 2",
+                     "find answer"]
+
+
+def test_a_tree_visitor_is_not_refused_for_finds_that_wait_behind_it():
+    q, order = queue(max_wait=10, embed_seconds=3.0, search_seconds=1.0), []
+    find(q, 5, order)
+    find(q, 5, order)
+    q._take_batch()                                 # the first find's first photo
+    q.admit(interactive=False, rank=TREE)           # waits for that photo only
+    with pytest.raises(Busy):
+        q.admit(interactive=False)                  # another find waits for them all
+    for _ in range(3):
+        person(q, order)
+    with pytest.raises(Busy):                       # people on a fungus do count
+        q.admit(interactive=False, rank=TREE)

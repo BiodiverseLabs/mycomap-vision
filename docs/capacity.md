@@ -123,6 +123,7 @@ estimates reflect throttling as soon as it starts. Past `MV_QUEUE_MAX_WAIT` (20 
 call gets 503 `busy` with that estimate as `Retry-After`. Interactive calls first.
 Developer and by-observation finds are read one photo at a time, so someone using the site
 or the app waits for at most one of their photos (2 to 3 s), not the whole find (about 15 s).
+treebarkid.com's visitors rank between the two.
 
 ## Recommendation
 
