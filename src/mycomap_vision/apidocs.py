@@ -187,7 +187,7 @@ def outline(enabled: dict[str, bool]) -> dict:
                      ["photos", "file, 1–5", "yes", "Photos of ONE thing. JPEG preferred; PNG and WebP work."],
                      ["region", "two letters", "no", "The US state or Canadian province it was found in, such as `IN` or `ON`. It makes the names noticeably better. Don't send coordinates here."],
                      ["client_ref", "string ≤ 64", "no", "Your id for the find. Send the one you used for `/identify` and the same find isn't counted twice within a day."],
-                     ["second_opinion", "true or false", "no", "Whether iNaturalist is asked too (default `true`). It is sent up to three of the photos, and no place."]],
+                     ["second_opinion", "true or false", "no", "Whether iNaturalist is asked too (default `true`). It is sent up to three of the photos, and no place, under your own linked iNaturalist account; a developer token has 300 photos a day."]],
                  "request": ("curl -X POST " + BASE_URL + "/identify/life \\\n"
                              "  -H 'Authorization: Bearer vision_…' \\\n"
                              "  -F photos=@leaf.jpg -F region=IN"),

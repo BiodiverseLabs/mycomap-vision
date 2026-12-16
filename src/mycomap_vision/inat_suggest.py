@@ -321,17 +321,19 @@ class Suggestions:
         finally:
             self.room.release()
 
-    def forward(self, org_user_id: str, image, *, run_id: str | None = None,
-                client_ref: str | None = None, photo_ref: str | None = None,
+    def forward(self, org_user_id: str | None, image, *, key_id: str | None = None,
+                run_id: str | None = None, client_ref: str | None = None, photo_ref: str | None = None,
                 location: tuple[float, float] | None = None, full: bool = False) -> Future | None:
-        """Sends one photo, without waiting. None when it isn't sent (no join key, or too
-        many already on their way)."""
-        if not org_user_id or not (run_id or client_ref):
+        """Sends one photo, without waiting, to be asked as the member `org_user_id` or, for a
+        developer token, as the owner of `key_id`, whom only mycomap.org knows. None when it
+        isn't sent (no join key, or too many already on their way)."""
+        if not (org_user_id or key_id) or not (run_id or client_ref):
             return None
         if not self.room.acquire(blocking=False):
             self.note("[inat-suggest] too many photos on their way: one skipped")
             return None
-        fields = {"org_user_id": org_user_id, "run_id": run_id, "client_ref": client_ref,
+        fields = {"org_user_id": org_user_id, "key_id": None if org_user_id else key_id,
+                  "run_id": run_id, "client_ref": client_ref,
                   "photo_ref": photo_ref, "full": "1" if full else None}
         if location is not None:
             fields["lat"], fields["lng"] = location

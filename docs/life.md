@@ -55,7 +55,7 @@ Refusals: 400 `too_many_photos`, 400 `bad_request` (unknown `region`, long `clie
 ## iNaturalist's second opinion
 
 Up to three of the photos also go to mycomap.org, which asks iNaturalist's computer vision with
-the linked account of the member whose token it is, as under the fungus answers
+the linked account of the member whose token it is (for a developer token, its owner), as under the fungus answers
 ([api.md](api.md) §3.3; mycomap.org's docs/inat-suggestions.md). `second_opinion.names`
 holds only what iNaturalist is confident of and the answer doesn't give, by the fungus answers'
 own rules: a species or genus at 70 or more, at most three. It is empty when iNaturalist agrees
@@ -65,8 +65,13 @@ or isn't sure; `agrees_on` (`species`, `genus` or `null`) tells those apart. Nei
 - It runs while Vision reads the photos. A finished answer waits for it 4 seconds at most.
 - No place goes with the photos, not the state either.
 - `null` when nobody was asked: suggestions off (`MV_INAT_SUGGESTIONS`), `second_opinion=false`,
-  or a token that doesn't name its member. App tokens name theirs (`uid`). A developer key does
-  once mycomap.org's introspection answers with `uid`; until then it gets none.
+  an app token that doesn't name its member (`uid`), or mycomap.org's own server key.
+- A developer token sends its id, and mycomap.org looks up the owner; Vision never learns who
+  that is. The photos go to iNaturalist under that account, so tell the people whose photos you
+  send, or send `second_opinion=false`.
+- A developer token gets at most 300 photos a day asked (mycomap.org's
+  `INAT_SUGGESTIONS_KEY_DAILY_CAP`). Past it the status is `unavailable`, and everything else
+  in the answer is the same.
 - Each photo is a call of mycomap.org's daily iNaturalist budget (3,000, shared with the
   suggestions for fungi). Past it the status is `unavailable`.
 
