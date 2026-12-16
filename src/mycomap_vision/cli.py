@@ -1063,6 +1063,30 @@ def cmd_models(conn, args) -> None:
     print("Methods: " + ", ".join(evaluate.METHODS))
 
 
+def cmd_trees(conn, args) -> None:
+    from pathlib import Path
+
+    import numpy as np
+    from PIL import Image
+
+    from . import trees
+    if args.action == "build":
+        print(f"{trees.build()} written")
+        return
+    identifier = trees.TreeIdentifier.load()
+    if args.action == "show":
+        print(f"{len(identifier.trees)} trees, {len(identifier.others)} other names compared "
+              f"beside them, {len(identifier.regions)} states and provinces")
+        return
+    if not args.photos:
+        raise SystemExit("identify needs photos of one tree")
+    from .models import load_backbone
+    model = load_backbone(trees.BASE)
+    vectors = [model.encode([Image.open(Path(p)).convert("RGB")]) for p in args.photos]
+    print(json.dumps(identifier.identify(np.concatenate(vectors), args.region), indent=2,
+                     ensure_ascii=False))
+
+
 def cmd_fungus_gate(conn, args) -> None:
     from datetime import datetime, timezone
     from pathlib import Path
@@ -2831,6 +2855,12 @@ def main(argv: list[str] | None = None) -> int:
                                          "checkout's experiments/)")
     sub.add_parser("models", help="known backbones, photos embedded, methods")
 
+    p = sub.add_parser("trees", help="tree identification (trees.py): make the tree list's "
+                       "text vectors after editing it, show the list, or name one tree")
+    p.add_argument("action", choices=["build", "show", "identify"])
+    p.add_argument("photos", nargs="*", help="identify: up to three photos of one tree")
+    p.add_argument("--region", help="identify: the state or province, e.g. IN or ON")
+
     p = sub.add_parser("fungus-gate", help="the not-a-fungus gate in front of Identify: build "
                        "its BioCLIP 2 text vectors with thresholds (tune them on DEV only), or "
                        "show the saved one")
@@ -3543,6 +3573,7 @@ def main(argv: list[str] | None = None) -> int:
         "benchmark-export": cmd_benchmark_export,
         "benchmark-import": cmd_benchmark_import,
         "models": cmd_models,
+        "trees": cmd_trees,
         "fungus-gate": cmd_fungus_gate,
         "photo-tagger": cmd_photo_tagger,
         "serve": cmd_serve,

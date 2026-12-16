@@ -12,6 +12,7 @@ what changed. Its figures and plans are not today's.
 | [data.md](data.md) | reference | which records are used; labels, photos, licences and photographer permissions |
 | [cli.md](cli.md) | reference | the pipeline and every `mv` command |
 | [api.md](api.md) | reference | the public API (v1): credentials, requests, the answer, errors, quotas |
+| [trees.md](trees.md) | reference | tree identification for treebarkid.com: how it works, its limits, how often it is right |
 | [deploy.md](deploy.md) | operations | the vision.mycomap.org server: setup, releases, nightly updates, memory |
 | [dataset-release.md](dataset-release.md) | specification | frozen, verifiable dataset releases (v1 cut 2026-10-12), errata, the sealed test |
 | [retrain-v1.md](retrain-v1.md) | specification | the runbook and pre-declared evaluation for the retrain on dataset release v1 |
