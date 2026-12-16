@@ -211,3 +211,125 @@ def test_a_failing_speed_recorder_never_costs_an_answer():
     j = job(q, photos=1)
     q.run_batch(q._take_batch())
     assert j.future.result(timeout=1)["vecs"] == [0.0]
+
+
+def find(q, photos, order, name="find", interactive=False, fail_at=None, timer=None, seconds=3.0):
+    """A lower-priority find, its photos read one at a time (`steps`). `order` gets what the
+    worker did, in order."""
+    read = []
+
+    def step(i):
+        def go():
+            if i == fail_at:
+                raise ValueError("unreadable")
+            q.clock.t += seconds
+            read.append(float(i))
+            order.append(f"{name} photo {i}")
+        return go
+
+    def finish(v, rows):
+        order.append(f"{name} answer")
+        return v.ravel().tolist()
+    j = Job(key="idx", photos=photos, steps=[step(i) for i in range(photos)],
+            embed=lambda: np.asarray(read, np.float32)[:, None], search=lambda v: v.copy(),
+            finish=finish, interactive=interactive, timer=timer)
+    j.seq, j.arrived = next(q._seq), q.clock()
+    q._jobs.append(j)
+    return j
+
+
+def person(q, order, name="person"):
+    def embed():
+        order.append(name)
+        return np.ones((1, 1), np.float32)
+    j = Job(key="idx", photos=1, embed=embed, search=lambda v: v.copy(), finish=lambda v, r: name)
+    j.seq, j.arrived = next(q._seq), q.clock()
+    q._jobs.append(j)
+    return j
+
+
+def work(q, turns=None, after=None):
+    """Run the real worker loop in this thread until the queue is empty; `after(n)` is called
+    when its n-th turn at the model ends."""
+    class Done(Exception):
+        pass
+    turn = [0]
+    for name in ("run_step", "run_batch"):
+        real = getattr(type(q), name)
+
+        def counted(arg, real=real):
+            out = real(q, arg)
+            turn[0] += 1
+            if after is not None:
+                after(turn[0])
+            return out
+        setattr(q, name, counted)
+
+    class Cond(type(q._cond)):
+        def wait(self, timeout=None):
+            raise Done
+    q._cond = Cond()
+    with pytest.raises(Done):
+        q._work()
+
+
+def test_a_person_who_arrives_during_a_find_waits_for_one_photo_not_for_the_find():
+    q, order = queue(), []
+    j = find(q, 3, order)
+    work(q, after=lambda n: person(q, order) if n == 1 else None)
+    assert order == ["find photo 0", "person", "find photo 1", "find photo 2", "find answer"]
+    assert j.future.result(0) == [0.0, 1.0, 2.0]
+
+
+def test_finds_behind_one_another_keep_their_order():
+    q, order = queue(), []
+    find(q, 2, order, "first")
+    find(q, 2, order, "second")
+    work(q)
+    assert order == ["first photo 0", "first photo 1", "first answer",
+                     "second photo 0", "second photo 1", "second answer"]
+
+
+def test_an_unread_find_never_joins_a_persons_batch():
+    q, order = queue(), []
+    j = find(q, 3, order)
+    p = person(q, order)
+    assert q._take_batch() == [p]
+    assert q._take_batch() == [j]
+
+
+def test_a_photo_that_cannot_be_read_fails_its_find_only():
+    q, order = queue(), []
+    bad, good = find(q, 3, order, "bad", fail_at=1), find(q, 1, order, "good")
+    work(q)
+    with pytest.raises(ValueError):
+        bad.future.result(0)
+    assert good.future.result(0) == [0.0]
+    assert order == ["bad photo 0", "good photo 0", "good answer"] and q.idle()
+
+
+def test_a_find_read_one_photo_at_a_time_reports_the_same_time_and_photos():
+    seen = []
+    q, order = queue(on_batch=lambda n, s: seen.append((n, s))), []
+    t = apiv1.Timer(clock=q.clock)
+    find(q, 3, order, timer=t)
+
+    def wait(n):
+        if n == 1:                                  # a person's 5 seconds in between
+            j = person(q, order)
+            real = j.embed
+            j.embed = lambda: (setattr(q.clock, "t", q.clock.t + 5.0), real())[1]
+    work(q, after=wait)
+    b = t.block()
+    assert b["embed_ms"] == 9000 and b["queue_ms"] == 5000
+    assert (t.photos_embedded, t.photos_reused) == (3, 0)
+    assert seen == [(1, 5.0), (3, 9.0)]
+
+
+def test_the_wait_ahead_counts_one_photo_for_a_person_and_the_whole_find_for_the_next_find():
+    q, order = queue(embed_seconds=2.0, search_seconds=1.0), []
+    find(q, 4, order)
+    assert q.state()["queued_photos"] == 4
+    q._take_batch()                                 # its first photo is being read
+    assert q.ahead_seconds(interactive=True) == 1 * 2.0 + 1.0
+    assert q.ahead_seconds(interactive=False) == 4 * 2.0 + 1.0

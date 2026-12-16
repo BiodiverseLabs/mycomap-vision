@@ -1831,9 +1831,18 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         tags: list = []
         # Photos sent ahead, already read by this very model and gate: not read again.
         ready = [p.parts(ident) for p in ahead] if ahead else [None] * len(images)
+
+        def read(i: int):                            # one photo; the worker holds gpu_lock
+            def step():
+                ready[i] = embed_one(ident, backbone_model(backbone), images[i])
+            return step
+        unread = [i for i, p in enumerate(ready) if p is None]
+        # A developer's or mycomap.org's find goes a photo at a time, so a person who arrives
+        # meanwhile goes in between (workqueue.py).
         return model_queue.run(workqueue.Job(
-            key=id(ident), photos=sum(p is None for p in ready), embed=embed, search=ident.nearest.photo_sims,
-            finish=finish, interactive=interactive, timer=timer))
+            key=id(ident), photos=len(unread), embed=embed, search=ident.nearest.photo_sims,
+            finish=finish, interactive=interactive, timer=timer,
+            steps=[] if interactive else [read(i) for i in unread]))
 
     def site_answer(ident: Identifier, vecs, sims, context, may_show, gate, hidden,
                     types=None, include=()) -> dict:

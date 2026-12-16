@@ -1,10 +1,14 @@
 """The queue in front of the model (docs/api.md §5, docs/capacity.md).
 
 One worker answers identifications one batch at a time, holding the model lock (the
-nightly update takes the same lock between batches). Two rules:
+nightly update takes the same lock between batches). Three rules:
 
 - **Interactive first.** The website and app calls go ahead of developer and
   by-observation calls (Steve, 2026-10-11); within each, first come first served.
+- **One photo at a time behind them.** A lower-priority find gives its photos as `steps`:
+  the worker reads one, then looks at the queue again, so a person who arrives meanwhile
+  waits for one photo and not for the whole find (mycomap.org's finds are about 15 s each;
+  Steve, 2026-12-16). The find keeps its place among the others like it.
 - **One search per batch.** Scoring against the reference set costs ~1.85 s per call on
   the box whatever the number of photos (the float16 reference vectors are widened
   once per call), so the jobs waiting on the same index when the worker starts are
@@ -51,10 +55,21 @@ class Job:
     # False: other work than a fungus identification (trees_api.py). Its time is left out of
     # the measured seconds the wait estimates and the speed chart are made from.
     measured: bool = True
+    # A lower-priority find's photos, each read on its own (one call a photo, in order)
+    # before `embed`, which then only puts the vectors together. `photos` counts them all.
+    steps: list[Callable[[], None]] = field(default_factory=list)
+    spent: float = 0.0                              # seconds its steps have taken
     timer: object = None                            # apiv1.Timer, or None
     seq: int = 0
     arrived: float = 0.0
     future: Future = field(default_factory=Future)
+
+    def __post_init__(self):
+        self.stepped = bool(self.steps)
+
+    def to_read(self) -> int:
+        """Photos still to embed."""
+        return len(self.steps) if self.stepped else self.photos
 
 
 class ModelQueue:
@@ -71,6 +86,7 @@ class ModelQueue:
         self.clock, self.note = clock, note
         self._jobs: list[Job] = []
         self._running_photos = 0
+        self._running_later = 0                     # photos left in a find read one at a time
         self._busy = False                          # a batch is being answered
         self._last_seen: float | None = None        # last job arrived or finished (clock)
         self._cond = threading.Condition()
@@ -87,8 +103,10 @@ class ModelQueue:
             return self._ahead(interactive)
 
     def _ahead(self, interactive: bool) -> float:
-        photos = self._running_photos + sum(j.photos for j in self._jobs
+        photos = self._running_photos + sum(j.to_read() for j in self._jobs
                                             if j.interactive or not interactive)
+        if not interactive:
+            photos += self._running_later
         if not photos:
             return 0.0
         return photos * self.embed_seconds + self.search_seconds
@@ -130,7 +148,7 @@ class ModelQueue:
     def state(self) -> dict:
         with self._cond:
             return {"queued_jobs": len(self._jobs),
-                    "queued_photos": sum(j.photos for j in self._jobs),
+                    "queued_photos": sum(j.to_read() for j in self._jobs),
                     "embed_seconds_per_photo": round(self.embed_seconds, 2),
                     "search_seconds": round(self.search_seconds, 2),
                     "batches": self.batches}
@@ -139,14 +157,21 @@ class ModelQueue:
 
     def _take_batch(self) -> list[Job]:
         """The first job by priority, and the jobs waiting with the same key behind it
-        (still by priority) up to max_batch_photos. Call holding _cond."""
+        (still by priority) up to max_batch_photos. A find with photos left to read one at
+        a time (`steps`) comes alone, and joins no other's batch. Call holding _cond."""
         ordered = sorted(self._jobs, key=lambda j: (not j.interactive, j.seq))
         first = ordered[0]
-        batch, photos = [first], first.photos
+        self._running_later = 0
+        if first.steps:
+            self._jobs.remove(first)
+            self._running_photos, self._running_later = 1, len(first.steps) - 1
+            return [first]
+        batch, photos = [first], first.to_read()
         for j in ordered[1:]:
-            if j.key == first.key and photos + j.photos <= self.max_batch_photos:
+            if (j.key == first.key and not j.steps
+                    and photos + j.to_read() <= self.max_batch_photos):
                 batch.append(j)
-                photos += j.photos
+                photos += j.to_read()
         for j in batch:
             self._jobs.remove(j)
         self._running_photos = photos
@@ -159,13 +184,32 @@ class ModelQueue:
                     self._cond.wait()
                 batch = self._take_batch()
                 self._busy = True
+            again = False
             try:
-                self.run_batch(batch)
+                if batch[0].steps:
+                    again = self.run_step(batch[0])
+                else:
+                    self.run_batch(batch)
             finally:
                 with self._cond:
-                    self._running_photos = 0
+                    if again:                       # its old place: ordered by seq
+                        self._jobs.append(batch[0])
+                    self._running_photos = self._running_later = 0
                     self._busy = False
                     self._last_seen = self.clock()
+
+    def run_step(self, job: Job) -> bool:
+        """Read one photo of a find. True: queue it again, for the next photo or, after the
+        last, its answer. False: the photo failed, and the find with it."""
+        with self.lock:
+            start = self.clock()
+            try:
+                job.steps.pop(0)()
+            except Exception as e:  # noqa: BLE001 - this find's photo; the others go on
+                job.future.set_exception(e)
+                return False
+            job.spent += self.clock() - start
+        return True
 
     def run_batch(self, batch: list[Job]) -> None:
         """Embed each job, score them all in one search, finish each. A job that fails
@@ -179,7 +223,7 @@ class ModelQueue:
                 except Exception as e:  # noqa: BLE001 - this job's photos; the rest go on
                     job.future.set_exception(e)
                     continue
-                done.append((job, vecs, self.clock() - start))
+                done.append((job, vecs, job.spent + self.clock() - start))
             if not done:
                 return
             start = self.clock()

@@ -3,6 +3,8 @@ place and date, read politely and kept in memory only; an observation that is it
 reference record never matches itself."""
 
 import sys
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -174,6 +176,42 @@ def test_an_inat_observation_gets_the_answer_its_photos_place_and_date_would_get
     # Large photos, from iNat's photo host, after one API read.
     assert site.urls()[1:] == [INAT_PHOTO.format(id=9001, size="large"),
                                INAT_PHOTO.format(id=9002, size="large")]
+
+
+def test_a_person_is_answered_between_the_photos_of_an_observation(conn, tmp_path):
+    """mycomap.org's finds are read a photo at a time: whoever identifies meanwhile waits for
+    one photo, not for the find (workqueue.py). The app's and the site's own go whole."""
+    client, _ = app(conn, tmp_path)
+    queue = client.app.state.model_queue
+    real_run, real_step, jobs, turns, people = queue.run, queue.run_step, [], [], []
+
+    def run(job, **kw):
+        jobs.append((job.interactive, job.photos, len(job.steps)))
+        real_finish = job.finish
+
+        def finish(*a):
+            turns.append("person" if job.interactive else "observation")
+            return real_finish(*a)
+        job.finish = finish
+        return real_run(job, **kw)
+
+    def step(job):
+        turns.append("photo")
+        out = real_step(job)
+        if not people:                              # someone presses Identify now
+            people.append(threading.Thread(target=lambda: identify(
+                client, bearer(app_token()), reds=(247,))))
+            people[0].start()
+            for _ in range(500):
+                if queue.state()["queued_jobs"]:
+                    break
+                time.sleep(0.01)
+        return out
+    queue.run, queue.run_step = run, step
+    assert by_number(client, "inat", 555).status_code == 200
+    people[0].join(10)
+    assert turns == ["photo", "person", "photo", "observation"]
+    assert jobs == [(False, 2, 2), (True, 1, 0)]
 
 
 def test_use_place_and_use_date_false_leave_them_out(conn, tmp_path):
