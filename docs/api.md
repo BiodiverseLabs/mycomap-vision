@@ -31,6 +31,7 @@ waits of 5–40 s. Vision can check the token itself, so the proxy would gain no
 | Method + path | What it does |
 |---|---|
 | `POST /api/v1/identify` | identify from 1–10 uploaded photos in one call (developers; the app's offline-saved records) |
+| `POST /api/v1/identify/life` | name anything living that is not a fungus, from 1–5 photos ([life.md](life.md)); off unless `MV_LIFE_DIR` is set |
 | `POST /api/v1/identify/inat/{observation_id}` | identify from an iNaturalist observation's photos |
 | `POST /api/v1/identify/mo/{observation_id}` | identify from a Mushroom Observer observation's photos |
 | `GET /api/v1/answers/{inat\|mo}/{observation_id}` | the answer Vision already holds for an observation (§3.2); reads, scores and counts nothing |
@@ -242,10 +243,10 @@ the app reads the lines from mycomap.org; Vision's answers are unchanged.
 
 `GET /api/v1/models` (any credential; `Cache-Control: private, max-age=300`): the default
 model first (`default: true`), then each other model this credential may name in `model`
-(2026-11-29: the v2 beta, while `MV_API_V1_BACKBONES` lets it through), by public names only.
+(v1 since v2 became the default; while `MV_API_V1_BACKBONES` lets it through), by public names only.
 Each carries `id`, the value a request sends as `model` (`"v1"`, `"v2"`; `null` for a model
-reached only as the default); only the default's card fills `version` and `data`, the v2
-beta shows `null` for both. A request that names no model gets the default. It answers for the
+reached only as the default); only the model the release's card describes (v1) fills `version`
+and `data`, v2 shows `null` for both. A request that names no model gets the default. It answers for the
 credential asking: an app token gets the site's default model when `MV_SITE_DEFAULT_BACKBONE`
 is set (§9), mycomap.org's server key and developer keys `MV_DEFAULT_BACKBONE`'s.
 
@@ -387,7 +388,7 @@ model's result, not a `results` list.
   `looks_like: "slime"` and/or `lifted_by: "slime"`.
   Since v1 went live (2026-10-14) the gate is the one re-tuned on dataset release v1
   (`mv fungus-gate tune --release v1`, Open Images negatives only): a photo is `not_fungus`
-  when `p_fungus` is below 0.05 and `unsure` below 0.50 (was 0.70 before v1). The cut-offs
+  when `p_fungus` is below 0.05 and `unsure` below 0.60 (GET /api/health, 2026-12-16; 0.50 when v1 went live, 0.70 before). The cut-offs
   belong to the served gate and may change with it; callers read the verdict, not
   `p_fungus`. Each served model reads the gate of its own base model (servedbases.py,
   2026-11-23: v1 the bioclip-2-336 gate); a model with no gate for its base is not offered
@@ -397,6 +398,9 @@ model's result, not a `results` list.
   2026-12-15), a photo that a quick check on v2's own base vector clears is `fungus` without
   that pass, and its `p_fungus` is the quick check's; 1 in 20 of those get the full check
   anyway and are answered by it (docs/deploy.md).
+- **`other_life`** (only while `/identify/life` is on): `{path, message}` when the find's verdict
+  is `not_fungus` or it looks like a slime mould, else `null`. Nothing is named by itself: the
+  caller decides (Steve, 2026-12-16).
 - **`photo_types`** (photo-type tags, Steve 2026-10-22; `phototypes.py`): absent while the
   server has no tagger file (`MV_PHOTO_TAGGER`). Each photo's frozen BioCLIP 2 vector, the
   one the gate reads, goes through the photo-type tagger trained on that same base's vectors

@@ -35,7 +35,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, Redirec
                                Response)
 from PIL import Image
 
-from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, linkcards, manifest, phototypes,
+from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, life, life_api, linkcards, manifest, phototypes,
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
@@ -386,7 +386,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                excluded_looked: "Callable | None | bool" = True,
                excluded_unsealed: bool | None = None,
                e17: "e17review.Settings | None | bool" = True,
-               tree_identifier: "trees.TreeIdentifier | None | bool" = True) -> FastAPI:
+               tree_identifier: "trees.TreeIdentifier | None | bool" = True,
+               life_identifier: "life.LifeIdentifier | None | bool" = True) -> FastAPI:
     """`background` starts, when their settings are present, the photographers'-answers
     sync (MV_ORG_BASE_URL + MV_ORG_VISION_KEY, every MV_PERMISSIONS_SYNC_SECONDS,
     default 300) and the licence refresh (MV_LICENSE_REFRESH_HOURS, off by default).
@@ -470,6 +471,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     True reads MV_E17_TOKEN_SHA256, MV_E17_REVIEWERS and MV_E17_DIR; tests pass Settings;
     None or False: every e17 path is a 404, as it is whenever a setting is missing.
 
+    `life_identifier`: names for anything living, /api/v1/identify/life (life_api.py). True
+    serves the folder MV_LIFE_DIR names (off when unset); tests pass one; None turns it off.
     `tree_identifier`: tree identification for treebarkid.com (trees_api.py, /api/trees/).
     True serves the list in the package when MV_TREES=1 (off by default); tests pass one;
     None or False: off."""
@@ -3900,9 +3903,30 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     by_observation_on = v1_on and bool(by_observation if by_observation is not None
                                        else config.setting("MV_BY_OBSERVATION") == "1")
 
+    def stock_model():
+        """A served model that forks trees.BASE, a loaded one first, for its frozen vectors
+        (trees_api.py, life_api.py). Call with gpu_lock held. Never loads a model no fungus
+        identification uses."""
+        on_base = sorted((b for b in ready_backbones() if readers.base(b) == trees.BASE),
+                         key=lambda b: (b not in backbones, b))
+        for name in on_base:
+            model = backbone_model(name)
+            if callable(getattr(model, "encode_base", None)):
+                return model
+        raise trees_api.NoTreeVector(f"no served model is on {trees.BASE}")
+
+    if life_identifier is True:
+        life_identifier = None
+        if v1_on and life_api.folder():
+            try:
+                life_identifier = life.LifeIdentifier.load(life_api.folder())
+            except (OSError, ValueError, KeyError) as e:     # the fungus site still starts
+                note(f"[life] not served: {type(e).__name__}: {e}")
+    life_on = v1_on and bool(life_identifier)
+
     # The API's public outline (apidocs.py): the Vision site's API page (Research > API) and the tab
     # on mycomap.org/api-docs both render it. Open to anyone, from any site.
-    v1_parts = {"identify": v1_on, "sessions": sessions_on,
+    v1_parts = {"identify": v1_on, "life": life_on, "sessions": sessions_on,
                 "by_observation": by_observation_on, "models": v1_on, "usage": v1_on,
                 "taxon_counts": bool(taxon_counts if taxon_counts is not None
                                      else config.setting("MV_TAXON_COUNTS") == "1")}
@@ -3936,7 +3960,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     raise apiv1.V1Error(400, "bad_request", "observed_on is YYYY-MM-DD") from None
 
         def take_photos(cred: "apiv1.Credential", n: int,
-                        interactive: bool | None = None) -> None:
+                        interactive: bool | None = None, rank: int | None = None) -> None:
             """The caller's photos-per-minute window, then room in the queue, or refuse.
             `interactive` overrides the credential's (by-observation calls never are)."""
             if cred.kind != "server" and n:
@@ -3947,7 +3971,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                         "minute", retry_after=int(wait) + 1)
             try:
                 model_queue.admit(interactive=cred.interactive if interactive is None
-                                  else interactive)
+                                  else interactive, rank=rank)
             except workqueue.Busy as e:
                 quotas.refused(cred, "busy")
                 wait = int(e.wait_seconds) + 1
@@ -4111,6 +4135,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                    "context_used": used,
                    "gate": result.get("gate"),
                    "usage": None}
+            if life_on:
+                out["other_life"] = life_api.pointer(result.get("gate"))
             apiv1.mark_confident(out)
             confusions.annotate(out, confused_table())
             out["timing"] = timer.block()
@@ -4118,6 +4144,11 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
         if v1_on:
             app.post("/api/v1/identify")(v1_identify)
+            if life_on:
+                life_api.register(
+                    app, identifier=life_identifier, model_queue=model_queue,
+                    base_model=stock_model, read_photos=v1_photos, take_photos=take_photos,
+                    quotas=quotas, inat=inat_suggestions, note=note)
 
             # GET /api/v1/models: the default model, then every other one this credential
             # may name in `model` ("v2"), by public names and ids only.
@@ -5094,19 +5125,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             except (OSError, ValueError, KeyError) as e:     # the fungus site still starts
                 note(f"[trees] not served: {type(e).__name__}: {e}")
     if tree_identifier:
-        def tree_model():
-            """A served model that forks trees.BASE, a loaded one first. Call with gpu_lock
-            held. Never loads a model no fungus identification uses."""
-            on_base = sorted((b for b in ready_backbones() if readers.base(b) == trees.BASE),
-                             key=lambda b: (b not in backbones, b))
-            for name in on_base:
-                model = backbone_model(name)
-                if callable(getattr(model, "encode_base", None)):
-                    return model
-            raise trees_api.NoTreeVector(f"no served model is on {trees.BASE}")
-
         trees_api.register(
-            app, model_queue=model_queue, base_model=tree_model, identifier=tree_identifier,
+            app, model_queue=model_queue, base_model=stock_model, identifier=tree_identifier,
             read_photo=lambda f: read_photo(f, uploads.kept_side(list(backbones.values()))),
             note=note)
 

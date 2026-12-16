@@ -2,6 +2,7 @@
 the tab on mycomap.org/api-docs. It must match what the server really answers, be open to
 anyone, and name no backbone or method."""
 
+import json
 import re
 
 from fastapi.testclient import TestClient
@@ -148,20 +149,24 @@ def test_the_outline_sends_members_to_the_vision_keys_page():
 
 
 def test_every_example_shows_the_live_model_card():
-    """The examples show the model callers meet (GET /api/v1/models, v1 live 2026-10-14), in
-    the shape the server answers, and no older model."""
+    """The examples show the model callers meet (v2, the default since 2026-12), in the shape
+    the server answers, v1 beside it with its card, and no older model."""
     card = apiv1.public_model({"version": "x", "data": {"snapshot": "x", "records": 1,
                                                         "species": 1, "genera": 1}}, "20261013-1")
-    assert set(apidocs.LIVE_MODEL) == set(card)
-    assert set(apidocs.LIVE_MODEL["data"]) == set(card["data"])
-    assert apidocs.LIVE_MODEL["version"] == "2026-10-13"
-    assert apidocs.LIVE_MODEL["calibrated_on"] == "2026-10-13"
-    assert apidocs.LIVE_REFERENCE == {"records": 169129, "species": 17854, "photos": 684135}
+    for shown in (apidocs.LIVE_MODEL, apidocs.V1_MODEL):
+        assert set(shown) == set(card) | {"label"}
+    assert set(apidocs.V1_MODEL["data"]) == set(card["data"])
+    assert apidocs.LIVE_MODEL["name"] == apiv1.model_label(apiv1.V2_BETA, apiv1.V2_BETA)
+    assert apidocs.LIVE_MODEL["version"] is None and apidocs.LIVE_MODEL["data"] is None
     doc = apidocs.outline({k: True for k in ("identify", "sessions", "by_observation",
                                              "taxon_counts", "usage", "models")})
     text = " ".join(values(doc))
     assert "2026-10-06" not in text and "2026-10-08" not in text, "an older model's card"
     models = next(b for b in apidocs.endpoints(doc) if b["path"] == "/models")
+    first, second = json.loads(models["response"])["models"]
+    assert (first["id"], first["default"]) == ("v2", True)
+    assert (second["id"], second["default"]) == ("v1", False)
+    assert "beta" not in text, "v2 is the default"
     assert '"confident_at": 0.7' in models["response"]
     assert '"runner_up_below": 0.2' in models["response"], "the species rule (2026-10-18)"
     assert apidocs.ANSWER_EXAMPLE["model"] == apidocs.LIVE_MODEL
@@ -179,4 +184,4 @@ def test_the_outline_makes_no_pre_v1_claim_about_calibration_or_the_gate():
     # Species also at 0.50 with the next below 0.20 (Steve, 2026-10-18).
     assert "0.50" in rows["confident"] and "below 0.20" in rows["confident"]
     assert "2026-10-18" in rows["confident"] and "confident_rule" in rows["confident"]
-    assert "below 0.50" in rows["gate"] and "0.70" not in rows["gate"]
+    assert "below 0.60" in rows["gate"] and "0.70" not in rows["gate"]

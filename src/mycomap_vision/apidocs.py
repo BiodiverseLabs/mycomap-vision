@@ -27,15 +27,20 @@ BASE_URL = "https://vision.mycomap.org/api/v1"
 PAGE_URL = "https://vision.mycomap.org/research/api"   # /api-docs leads there too
 STATUSES = ("available", "planned")
 
-# The model answering on vision.mycomap.org, as GET /api/v1/models gave it when v1 went live
-# (2026-10-14). Every example below shows it, so the outline matches what a caller sees.
-LIVE_MODEL = {"name": "MycoMap Vision", "version": "2026-10-13",
-              "data": {"snapshot": "2026-10-13", "records": 176655, "species": 18944,
-                       "genera": 1543},
-              "calibrated_on": "2026-10-13"}
-LIVE_REFERENCE = {"records": 169129, "species": 17854, "photos": 684135}
-# p(fungus) below this, the gate says "not sure" (re-tuned on dataset release v1; was 0.70).
-GATE_NOT_SURE_BELOW = 0.5
+# The model answering on vision.mycomap.org: v2, the default (checked 2026-12-16). Every example
+# below shows it, so the outline matches what a caller sees. The release's card describes v1, so
+# v2 has no version or data of its own (modelcard.belongs_to).
+LIVE_MODEL = {"name": "MycoMap Vision v2", "label": "MycoMap Vision v2", "version": None,
+              "data": None, "calibrated_on": "2026-11-24"}
+LIVE_REFERENCE = {"records": 186913, "species": 18296, "photos": 789421}
+# The other model a call may name, as it was when it went live (2026-10-14).
+V1_MODEL = {"name": "MycoMap Vision v1", "label": "MycoMap Vision v1", "version": "2026-10-13",
+            "data": {"snapshot": "2026-10-13", "records": 176655, "species": 18944,
+                     "genera": 1543},
+            "calibrated_on": "2026-10-13"}
+V1_REFERENCE = {"records": 169129, "species": 17854, "photos": 684135}
+# p(fungus) below this, the gate says "not sure" (GET /api/health, 2026-12-16).
+GATE_NOT_SURE_BELOW = 0.6
 SHORT_MODEL = {"name": LIVE_MODEL["name"], "version": LIVE_MODEL["version"]}
 
 ANSWER_EXAMPLE = {
@@ -81,17 +86,40 @@ ANSWER_EXAMPLE = {
 }
 
 
+LIFE_EXAMPLE = {
+    "request_id": "r_5tQz…", "photos": 1,
+    "summary": "Likely genus Asclepias (milkweeds).",
+    "likely_genus": {"name": "Asclepias", "common_name": "milkweeds", "inat_taxon_id": 47906,
+                     "sure": True},
+    "answer": {"rank": "genus", "name": "Asclepias", "common_name": "milkweeds",
+               "inat_taxon_id": 47906, "kind": "plant"},
+    "suggestions": [{"name": "Asclepias syriaca", "common_name": "common milkweed",
+                     "inat_taxon_id": 47911, "kind": "plant", "recorded_there": True}],
+    "message": None, "hint": None, "region": "IN",
+    "second_opinion": {"source": "iNaturalist", "status": "ok", "agrees_on": "species",
+                       "message": "iNaturalist suggests the same species.",
+                       "genus": {"name": "Asclepias", "inat_taxon_id": 47906, "score": 97.1},
+                       "species": [{"name": "Asclepias syriaca", "inat_taxon_id": 47911,
+                                    "score": 88.4}]},
+    "model": {"name": "General names of life", "species": 128903,
+              "covers": "species recorded in the United States or Canada"},
+    "usage": {"plan": "member", "used": 13, "limit": 300, "period": "2026-12",
+              "resets_at": "2027-01-01T00:00:00Z"},
+    "timing": {"total_ms": 2400},
+}
+
+
 def _json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
 # The `model` option (Steve, 2026-11-29: "lets make the option live on the site").
-MODEL_NOTE = "Which model answers: `v1` (the default) or `v2` (MycoMap Vision v2, in beta). Leave it out for the default. `GET /models` lists the models your token may name; a model not listed there is refused (400 `model_not_offered`). Every answer's `model.label` says which model gave it."
+MODEL_NOTE = "Which model answers: `v2` (MycoMap Vision v2, the default) or `v1`. Leave it out for the default. `GET /models` lists the models your token may name; a model not listed there is refused (400 `model_not_offered`). Every answer's `model.label` says which model gave it."
 
 
 def outline(enabled: dict[str, bool]) -> dict:
     """The outline, with each endpoint `available` when `enabled` says its part is on
-    here, else `planned`. Parts: identify, sessions, by_observation, taxon_counts, usage,
+    here, else `planned`. Parts: identify, life, sessions, by_observation, taxon_counts, usage,
     models."""
     def status(part: str) -> str:
         return "available" if enabled.get(part) else "planned"
@@ -101,7 +129,7 @@ def outline(enabled: dict[str, bool]) -> dict:
         ["latitude, longitude", "number", "no", "Decimal degrees, sent together. Used to weigh the names and for each name's place cue, never stored."],
         ["observed_on", "YYYY-MM-DD", "no", "The day it was found, used like the place. Read from the photo's EXIF date when not sent."],
         ["top_k", "1–10", "no", "Candidates per rank (default 5)."],
-        ["model", "`v1` or `v2`", "no", MODEL_NOTE],
+        ["model", "`v2` or `v1`", "no", MODEL_NOTE],
         ["client_ref", "string ≤ 64", "no", "Your id for the find. The same find identified again within a day (or after its session) isn't counted twice."],
         ["include", "photo indices", "no", "Photos to count even though their photo type would leave them out (0-based, comma-separated, such as `1,3`); see `photo_types`. Ignored while photo types are off."],
     ]
@@ -153,6 +181,49 @@ def outline(enabled: dict[str, bool]) -> dict:
                              "  -F latitude=40.12 -F longitude=-82.98 -F observed_on=2026-10-11"),
                  "response": _json(ANSWER_EXAMPLE),
                  "notes": ["The answer is described field by field under **The answer**."]},
+                {"type": "endpoint", "method": "POST", "path": "/identify/life",
+                 "status": status("life"),
+                 "summary": "Name a living thing that is not a fungus, from 1–5 photos of it.",
+                 "auth": "Vision token",
+                 "fields": [
+                     ["photos", "file, 1–5", "yes", "Photos of ONE thing. JPEG preferred; PNG and WebP work."],
+                     ["region", "two letters", "no", "The US state or Canadian province it was found in, such as `IN` or `ON`. It makes the names noticeably better. Don't send coordinates here."],
+                     ["client_ref", "string ≤ 64", "no", "Your id for the find. Send the one you used for `/identify` and the same find isn't counted twice within a day."],
+                     ["second_opinion", "true or false", "no", "Whether iNaturalist is asked too (default `true`). It is sent up to three of the photos, and no place."]],
+                 "request": ("curl -X POST " + BASE_URL + "/identify/life \\\n"
+                             "  -H 'Authorization: Bearer vision_…' \\\n"
+                             "  -F photos=@leaf.jpg -F region=IN"),
+                 "response": _json(LIFE_EXAMPLE),
+                 "notes": [
+                     "**You choose when to call it.** `/identify` never does this by itself. When "
+                     "none of its photos show a fungus, its answer carries `other_life` with this "
+                     "path.",
+                     "This is a general model of living things, not MycoMap's DNA-verified one. It "
+                     "compares the photos with the names of about 129,000 species recorded in the "
+                     "United States or Canada; elsewhere it can be confidently wrong.",
+                     "`likely_genus` is always the likeliest genus; `sure` says whether the photos "
+                     "support it. `summary` puts the answer in a sentence, the genus first.",
+                     "`answer` is the finest rank the photos support (`species`, `genus`, `family`, "
+                     "`order`, `class`, `phylum` or `kingdom`), or `null` with a `message`. Lichens, "
+                     "ants, and plants that aren't trees, are named to genus at most; slime molds, "
+                     "bees and wasps to family.",
+                     "`suggestions` always lists up to five species, likeliest first. "
+                     "`recorded_there` says whether iNaturalist has at least 10 records of it in "
+                     "the `region`, and is `null` without one.",
+                     "`second_opinion` is what iNaturalist suggests for the same photos, asked with "
+                     "the token owner's own linked iNaturalist account. `agrees_on` is the finest "
+                     "rank both name first (`species`, `genus`, `family` or `null`). It never "
+                     "changes `answer`. `status` is `ok`, `not_connected` (link iNaturalist on "
+                     "mycomap.org) or `unavailable`; the whole field is `null` when nobody was "
+                     "asked.",
+                     "Our own names carry no percentage: they were measured as too high. The "
+                     "`score` in `second_opinion` is iNaturalist's.",
+                     "`kind` is `plant`, `moss_or_liverwort`, `lichen`, `fungus`, `slime_mold`, "
+                     "`insect`, `spider`, `animal` or `other`. For a `fungus`, `hint` sends you to "
+                     "`/identify`.",
+                     "A photo of something that isn't alive is still compared with living things, "
+                     "so its suggestions mean nothing.",
+                     "It counts as one identification, and waits behind fungus identifications."]},
                 {"type": "endpoint", "method": "POST", "path": "/identify/inat/{observation_id}",
                  "status": status("by_observation"),
                  "summary": "Identify an iNaturalist observation from its photos.",
@@ -276,24 +347,21 @@ def outline(enabled: dict[str, bool]) -> dict:
                 {"type": "endpoint", "method": "GET", "path": "/models",
                  "status": status("models"), "summary": "The models you may use, the default first, each with its reference set.",
                  "auth": "Vision token",
-                 "response": _json({"models": [{**LIVE_MODEL, "id": "v1", "default": True,
+                 "response": _json({"models": [{**LIVE_MODEL, "id": "v2", "default": True,
                                                 "confident_at": CONFIDENT_AT,
                                                 "confident_rule": confident_rule(),
                                                 "reference": LIVE_REFERENCE},
-                                               {"name": "MycoMap Vision v2 (beta)",
-                                                "label": "MycoMap Vision v2 (beta)",
-                                                "version": None, "data": None,
-                                                "id": "v2", "default": False,
+                                               {**V1_MODEL, "id": "v1", "default": False,
                                                 "confident_at": CONFIDENT_AT,
                                                 "confident_rule": confident_rule(),
-                                                "reference": LIVE_REFERENCE}],
+                                                "reference": V1_REFERENCE}],
                                     "limits": {"max_photos": 10, "photos_per_minute": 20}}),
                  "notes": ["Also its data snapshot, calibration date, the ranks answered, "
                            "request limits and which parts of the API are on.",
                            "`answers_version` names what Vision answers from now; a kept "
                            "answer under another one says `answered.current: false`.",
                            "Each model's `id` is what you send as `model` (`v1`, `v2`). Only the "
-                           "default model carries a `version` and `data` card; v2 in beta shows "
+                           "v1 model carries a `version` and `data` card; v2 shows "
                            "`null` for both.",
                            MODEL_NOTE]},
                 {"type": "endpoint", "method": "GET", "path": "/usage",
@@ -323,8 +391,9 @@ def outline(enabled: dict[str, bool]) -> dict:
                     ["`per_photo`", "What each photo says on its own, so you can see which photo pulled the answer which way."],
                     ["`species_url`", "The top species' page on mycomap.org, or `null`."],
                     ["`confidence_withheld`", "`true` when no photo clearly shows a fungus, so every `confidence` is `null` and nothing is `confident`."],
-                    ["`gate`", f"Whether each photo shows a fungus (`fungus`, `unsure`, `not_fungus`), with `p_fungus`; below {GATE_NOT_SURE_BELOW:.2f} a photo is at best `unsure` (the gate was re-tuned on dataset release v1). A photo that isn't one is left out; when none clearly is, names are given without a confidence."],
+                    ["`gate`", f"Whether each photo shows a fungus (`fungus`, `unsure`, `not_fungus`), with `p_fungus`; below {GATE_NOT_SURE_BELOW:.2f} a photo is at best `unsure`. A photo that isn't one is left out; when none clearly is, names are given without a confidence."],
                     ["`photo_types`", "What kind of photo each one is, when photo types are on (absent otherwise): `per_photo[i].photo_type` is `{type, p, band, label, left_out, included}`. `type` is `specimen` for an ordinary photo of the fungus, else `micrograph`, `slip` (a label or field slip), `habitat`, `uv`, `chemical`, `spore_print`, `dried`, `people`, `tree`, `drawing` or `not_fungus`; `band` is `high`, `medium` or `low` (how often such a tag was right when checked by eye); `label` is the words to show beside the photo, or `null` for none. A `micrograph` or `slip` photo in the `high` band is left out of the answer (`photo_types.left_out`) unless you send it in `include` (`photo_types.included`); every other type, `habitat` included, is tagged only and still counts. When every photo would be left out, none is (`photo_types.kept_all`): the confidence is still stated, with the hint \"Only non-specimen photos: this answer is less reliable.\" A kept answer says in `answered.photo_tagger` which tagger made it; one kept before photo types is still served, with `answered.current` false."],
+                    ["`other_life`", "Where no photo shows a fungus, or one looks like a slime mold: `{path, message}`, the path that names other living things (`/identify/life`). `null` otherwise."],
                     ["`hints`", "Short suggestions, such as which photo would help most."],
                     ["`photo_request`", "`{why, text}` or `null`: ask for more photos before anything else. `why` is `one_photo` (one photo answered and no species at 90% or more) or `habitat_only` (every photo that answered is a habitat photo). Show `text` at the top of your answer; on one photo the right species was named about half the time, on several about two thirds (Steve, 2026-11-29)."],
                     ["`model`", "`{name, version, data, calibrated_on}`. `version` names the DNA-verified data the model learned from: the date it was exported from mycomap.org, then .2, .3 for later builds on it. Store it with a suggestion to know which model made it. `data` gives that snapshot's date and size (records, species, genera)."],

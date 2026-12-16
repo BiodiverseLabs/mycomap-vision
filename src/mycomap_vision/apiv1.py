@@ -69,8 +69,9 @@ class Credential:
     plan: str | None = None
     limit: dict | None = field(default=None, hash=False, compare=False)
     limit_source: str | None = None
-    # The member's real mycomap.org id, in app tokens only (claim "uid"): whose linked iNat
-    # account asks for iNat's suggestions (inat_suggest.py). Quotas stay keyed on `subject`.
+    # The member's real mycomap.org id: the app token's claim "uid", or a developer key's when
+    # mycomap.org's introspection gives it. Whose linked iNat account asks for iNat's
+    # suggestions (inat_suggest.py). Quotas stay keyed on `subject`.
     uid: str | None = field(default=None, hash=False, compare=False)
 
     @property
@@ -228,7 +229,8 @@ class Introspector:
                           reason="wrong_service")
         return Credential("key", subject=answer.get("subject") or None,
                           key_id=str(answer.get("keyId")), plan=answer.get("plan"),
-                          limit=limit_of(answer), limit_source=answer.get("limit_source") or "plan")
+                          limit=limit_of(answer), limit_source=answer.get("limit_source") or "plan",
+                          uid=str(answer["uid"]) if answer.get("uid") else None)
 
 
 def org_introspection(base_url: str, secret: str, timeout: float = 5.0) -> Callable[[str], dict]:

@@ -1,0 +1,121 @@
+# Names for other living things
+
+`POST /api/v1/identify/life` names anything living from photos: plants, mosses, lichens, slime
+moulds, insects, spiders and other animals. It is for the photos API callers have that are not
+of fungi. It is off unless `MV_LIFE_DIR` is set.
+
+Like tree identification ([trees.md](trees.md)) there is no model of ours in it and nothing was
+trained for it. BioCLIP 2.5 can compare a photo with any written name. The fungus model in use
+is a fine-tune of BioCLIP 2.5 that can still give the original model's numbers for a photo, so
+no second model is loaded and no fungus answer can change.
+
+## When it runs
+
+Only when it is called. `POST /identify` never runs it. When none of a find's photos show a
+fungus, or one looks like a slime mould, that answer carries
+
+```json
+"other_life": { "path": "/identify/life", "message": "These photos don't look like a fungus. …" }
+```
+
+and the caller decides. The field is `null` for other finds, and absent while the route is off.
+
+- **Who:** the same tokens as the rest of API v1.
+- **Counting:** one identification of the monthly allowance, and its photos of the photos a
+  minute. The same `client_ref` as a fungus identification within a day is not counted again.
+- **Queue:** one photo at a time, behind everyone identifying a fungus. An app token and
+  mycomap.org's key rank with treebarkid.com's visitors, a developer's token with the finds
+  nobody is waiting on ([capacity.md](capacity.md)).
+- **Kept:** nothing but the count. Vision doesn't store or log the photos, state or answer.
+  mycomap.org logs iNaturalist's answer, as it does for fungi.
+
+## Request
+
+| Field | |
+| --- | --- |
+| `photos` | 1 to 5 photos of one thing |
+| `region` | optional: two-letter code of a US state or Canadian province. Coordinates are not read |
+| `client_ref` | optional: the caller's id for the find, up to 64 characters |
+| `second_opinion` | optional: `false` to leave iNaturalist out |
+
+Refusals: 400 `too_many_photos`, 400 `bad_request` (unknown `region`, long `client_ref`), 413,
+415, 429 and 503 as on `/identify`, and 503 `not_served` when no served model is on BioCLIP 2.5.
+
+## Answer
+
+- `likely_genus`: the likeliest genus, always given; `sure` says whether the photos support it.
+- `summary`: the answer in a sentence, the genus first.
+- `answer`: the finest rank the photos support, as `{rank, name, common_name, inat_taxon_id,
+  kind}`, or `null` with a `message`.
+- `suggestions`: up to five species, likeliest first. `recorded_there` says whether iNaturalist
+  has 10 or more records of it in the `region`; `null` without one.
+- `hint`: set when it looks like a fungus, and sends the caller to `/identify`.
+- `model`: named "General names of life", never MycoMap Vision.
+
+## iNaturalist's second opinion
+
+Up to three of the photos also go to mycomap.org, which asks iNaturalist's computer vision with
+the linked account of the member whose token it is, as under the fungus answers
+([api.md](api.md) §3.3; mycomap.org's docs/inat-suggestions.md). `second_opinion` holds its
+genus, its first three species with iNaturalist's own scores, and `agrees_on`: the finest of
+species, genus and family that both name first. It never changes `answer`.
+
+- It runs while Vision reads the photos. A finished answer waits for it 4 seconds at most.
+- No place goes with the photos, not the state either.
+- `null` when nobody was asked: suggestions off (`MV_INAT_SUGGESTIONS`), `second_opinion=false`,
+  or a token that doesn't name its member. App tokens name theirs (`uid`). A developer key does
+  once mycomap.org's introspection answers with `uid`; until then it gets none.
+- Each photo is a call of mycomap.org's daily iNaturalist budget (3,000, shared with the
+  suggestions for fungi). Past it the status is `unavailable`.
+
+## Why no percentages
+
+No chance of ours is stated. With a state they were too high when measured: 75% stated, 69% right.
+
+## How finely it names
+
+Each kind of life has its own bar at each rank, and a finest rank it may be named to. Both were
+set so that a species named is right about 9 times in 10 and a higher rank 95 times in 100.
+
+| Kind | Finest rank |
+| --- | --- |
+| trees (the list in trees.md), mosses and liverworts, most insects, spiders, other animals | species |
+| other plants, lichens, ants, fungi | genus |
+| slime moulds, bees and wasps | family |
+| other life (algae, bacteria …) | order |
+
+## How often it is right
+
+Measured 2026-12-16 on iNaturalist photos from the United States and Canada, with this list:
+
+| | First name right | Right one in the five | First name right, with the state |
+| --- | --- | --- | --- |
+| trees | 80% | 93% | 84% |
+| other plants | 75% | 92% | 78% |
+| mosses and liverworts | 65% | 86% | 73% |
+| lichens | 57% | 82% | 65% |
+| slime moulds | 62% | 86% | 64% |
+| insects | 68% | 86% | 77% |
+| spiders | 60% | 83% | 72% |
+| other animals | 66% | 86% | 73% |
+
+What these numbers don't say:
+
+- The list holds only species recorded in the United States or Canada. A photo from elsewhere
+  gets the closest name on it, and can be confidently wrong.
+- Nothing checks that a photo shows something living. A car is given names too.
+- Some of the photos may have been among those the model was trained on.
+
+## The list
+
+128,903 species, with BioCLIP 2.5's own vectors for their names: 268 MB on disk, read as needed.
+It is made from the measurement's files and is not in this repo or in a release:
+
+```bash
+mv life build OUT --measured data/ecology-names    # --list full: every name, 1.7 GB
+mv life show OUT
+```
+
+`MV_LIFE_DIR=OUT` then turns the route on at the next restart. The folder holds names and counts
+of records by state: no photo, person or place. A folder of another format is refused at
+startup, with a line in the log, and the fungus site still starts.

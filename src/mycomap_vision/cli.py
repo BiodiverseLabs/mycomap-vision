@@ -1087,6 +1087,19 @@ def cmd_trees(conn, args) -> None:
                      ensure_ascii=False))
 
 
+def cmd_life(conn, args) -> None:
+    from pathlib import Path
+
+    from . import life
+    if args.action == "build":
+        if not args.measured:
+            raise SystemExit("build needs --measured, the ecology-names folder")
+        print(life.build(Path(args.measured), Path(args.folder), args.list))
+        return
+    identifier = life.LifeIdentifier.load(Path(args.folder))
+    print({**identifier.card, "states and provinces": len(identifier.regions)})
+
+
 def cmd_fungus_gate(conn, args) -> None:
     from datetime import datetime, timezone
     from pathlib import Path
@@ -2861,6 +2874,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("photos", nargs="*", help="identify: up to three photos of one tree")
     p.add_argument("--region", help="identify: the state or province, e.g. IN or ON")
 
+    p = sub.add_parser("life", help="names for anything living (life.py): make the folder "
+                       "MV_LIFE_DIR names, or show one")
+    p.add_argument("action", choices=["build", "show"])
+    p.add_argument("folder")
+    p.add_argument("--measured", help="build: data/ecology-names, the measurement's own folder")
+    p.add_argument("--list", choices=["here", "full"], default="here",
+                   help="build: species recorded in the US or Canada (default), or every name")
+
     p = sub.add_parser("fungus-gate", help="the not-a-fungus gate in front of Identify: build "
                        "its BioCLIP 2 text vectors with thresholds (tune them on DEV only), or "
                        "show the saved one")
@@ -3574,6 +3595,7 @@ def main(argv: list[str] | None = None) -> int:
         "benchmark-import": cmd_benchmark_import,
         "models": cmd_models,
         "trees": cmd_trees,
+        "life": cmd_life,
         "fungus-gate": cmd_fungus_gate,
         "photo-tagger": cmd_photo_tagger,
         "serve": cmd_serve,
