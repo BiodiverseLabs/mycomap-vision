@@ -81,10 +81,10 @@ export function RunPage({ id }: { id: string }) {
                 <ResultCard key={`${res.model.backbone}/${res.model.method}`} r={res} urls={runPhotos(r)}
                             photos={r.kind === "photos" ? r.photos : r.observation?.photos_used ?? res.photos}
                             observation={r.observation}
-                            runId={i === 0 ? r.id : undefined} />
+                            runId={i === 0 ? r.id : undefined}
+                            underAnswer={i === 0 && r.mine && r.inat ? <InatSuggestions initial={r.inat} /> : undefined} />
               ))}
             </div>
-            {r.mine && r.inat && <InatSuggestions initial={r.inat} />}
             <WhatNext results={r.results} />
           </OthersRun.Provider>
         </div>

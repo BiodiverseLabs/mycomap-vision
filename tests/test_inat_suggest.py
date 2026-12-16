@@ -277,15 +277,41 @@ def test_anonymous_visitors_get_no_inat_and_nothing_is_sent(conn, tmp_path):
     assert org.calls == []
 
 
-def test_a_member_without_inat_gets_nothing(conn, tmp_path):
-    org = FakeOrgSuggest({"status": "no_inat_account"})
+@pytest.mark.parametrize("status, why", [("no_inat_account", "none"), ("inat_reconnect", "none"),
+                                         ("inat_login_only", "sign_in_only")])
+def test_a_member_whose_inat_is_not_connected_is_offered_the_connection(conn, tmp_path, status, why):
+    """Steve, 2026-12-15: the site said nothing; now it says how to get the second opinion.
+    Only to the member who sent the photos, and never kept with the run."""
+    org = FakeOrgSuggest({"status": status})
     app, sugg = site(conn, tmp_path, org)
     client = person(app, "member-1")
-    body = identify(client).json()
+    body = identify(client, inat_ref=REF).json()
     view = body.get("inat")
     if view and view.get("pending"):
         view = poll(client, view["ref"])
-    assert view is None and len(org.calls) == 1
+    assert view == {"connect": why, "lines": [], "not_fungus": None, "full": None}
+    assert len(org.calls) == 1 and vision_species(body)
+    other = person(app, "member-2")
+    assert other.get(f"/api/inat-suggestions/site-{REF}").json()["inat"] is None
+    assert app and not [k for k in (tmp_path / "bucket").rglob("inat.json")]
+
+
+def test_the_connection_is_offered_only_when_connecting_would_have_helped():
+    needed = inat_suggest.connect_needed
+    assert needed([{"status": "no_inat_account"}, None]) == "none"
+    assert needed([None, {"status": "inat_login_only"}]) == "sign_in_only"
+    assert needed([{"status": "inat_unavailable"}]) is None         # iNat down or budget spent
+    assert needed([None]) is None and needed([]) is None            # mycomap.org didn't answer
+    assert needed([{"status": "weird"}, {"status": ["no_inat_account"]}]) is None
+    assert needed([{"status": "no_inat_account"}, ok()]) is None    # connected between photos
+
+
+def test_when_vision_fails_the_page_offers_retry_not_a_connection(conn, tmp_path):
+    app, sugg = site(conn, tmp_path, FakeOrgSuggest({"status": "no_inat_account"}))
+    client = person(app, "member-1")
+    assert identify(client, models="nope/x", inat_ref=REF).status_code == 400
+    settle(sugg)
+    assert client.get(f"/api/inat-suggestions/site-{REF}?vision=failed").json()["inat"] is None
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("connection refused"), {"status": "weird"},

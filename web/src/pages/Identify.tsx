@@ -384,13 +384,12 @@ export function IdentifyPage() {
                             r={r} urls={shownUrls} photos={shownPhotos ?? r.photos}
                             observation={viaLink ? byLink.data?.observation : undefined}
                             onInclude={pending ? undefined : includePhoto}
-                            runId={i === 0 && !pending ? answer.run?.id : undefined} />
+                            runId={i === 0 && !pending ? answer.run?.id : undefined}
+                            underAnswer={i === 0 && inatShown
+                              ? <InatSuggestions key={`inat@${submittedAt}`} initial={inatShown.initial} />
+                              : undefined} />
               ))}
             </div>
-          )}
-          {/* iNaturalist's suggestions, below Vision's answer and never before it. */}
-          {answer && inatShown && (
-            <InatSuggestions key={`inat@${submittedAt}`} initial={inatShown.initial} />
           )}
           {/* Vision failed or timed out: iNat's lines still show, with a Retry (Steve, 2026-10-25). */}
           {failed && !pending && inatShown && (
@@ -405,7 +404,9 @@ export function IdentifyPage() {
                   </Button>
                 </CardContent>
               </Card>
-              <InatSuggestions key={`inat-failed@${submittedAt}`} initial={inatShown.initial} visionFailed />
+              <div className="mt-6 overflow-hidden rounded-lg border bg-card shadow-sm empty:hidden">
+                <InatSuggestions key={`inat-failed@${submittedAt}`} initial={inatShown.initial} visionFailed />
+              </div>
             </div>
           )}
           </div>
@@ -1213,7 +1214,7 @@ export function WhatNext({ results, className = "mt-6" }: { results: IdentifyRes
   );
 }
 
-export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
+export function ResultCard({ r, urls, photos, onInclude, runId, observation, underAnswer }: {
   r: IdentifyResult; urls: string[]; photos: number;
   /** Runs it again with a photo counted (true) or left out again (false); none on a run's page. */
   onInclude?: (photo: number, on: boolean) => void;
@@ -1221,6 +1222,8 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
   runId?: string;
   /** The iNat or MO observation the photos are from, linked where some can't be shown here. */
   observation?: { source: ObservationSource; url: string | null } | null;
+  /** Right under Vision's answer, never before it: iNaturalist's second opinion. */
+  underAnswer?: ReactNode;
 }) {
   // null: all photos together (the main answer). A number: that photo on its own.
   const [view, setView] = useState<number | null>(null);
@@ -1247,6 +1250,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
+        {underAnswer}
         {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}

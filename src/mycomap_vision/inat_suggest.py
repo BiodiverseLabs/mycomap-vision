@@ -25,9 +25,10 @@ them once it knows Vision failed. Never while Vision is still checking.
 The place goes with a website find only rounded to 0.1 degree (~10 km), never exact: the
 place the person entered, else the first photo's EXIF one (Steve, 2026-10-25: people
 forget to set the map). An app find sends its place only when its geoprivacy is open.
-Members without a linked iNat account and anonymous visitors get none: mycomap.org says
-so and nothing is shown. Any failure or a slow mycomap.org leaves the lines out quietly;
-Vision's answer is never held back or broken by iNat.
+Members without a linked iNat account get none: mycomap.org says so, and on the website
+they are offered the connection instead (`connect`; Steve, 2026-12-15), which they can
+dismiss. Anonymous visitors get nothing. Any failure or a slow mycomap.org leaves the
+lines out quietly; Vision's answer is never held back or broken by iNat.
 
 Off unless MV_INAT_SUGGESTIONS=1: showing iNat's suggestions needs iNat's written
 permission (requested 2026-10-25).
@@ -143,6 +144,22 @@ def merge(bodies: list[dict | None]) -> dict | None:
     return {"candidates": sorted(kept, key=lambda c: -c["score"]),
             "not_fungus": not_fungus, "thresholds": ok[0].get("thresholds"),
             "full": full or None, "photos": len(bodies)}
+
+
+# mycomap.org's answer when the member's own iNat connection can't be asked -> what the page
+# says about it. Sign-in only: connected, but without the access asking iNat needs. Every
+# other status (iNat down, the day's budget spent) is nobody's connection to fix.
+CONNECT = {"no_inat_account": "none", "inat_reconnect": "none", "inat_login_only": "sign_in_only"}
+
+
+def connect_needed(bodies: list[dict | None]) -> str | None:
+    """Why the member gets no iNat answer when connecting iNat would give them one: "none"
+    (not connected) or "sign_in_only"; None when a photo was answered, or it failed for
+    another reason."""
+    statuses = [b.get("status") for b in bodies if isinstance(b, dict)]
+    if "ok" in statuses:
+        return None
+    return next((CONNECT[s] for s in statuses if isinstance(s, str) and s in CONNECT), None)
 
 
 def thresholds(merged: dict | None) -> tuple[float, float]:
@@ -421,18 +438,22 @@ class Suggestions:
         return self.by_run.get(run_id)
 
     @staticmethod
-    def _merged(find: Find) -> dict | None:
+    def _bodies(find: Find) -> list:
         bodies: list = []
         for f in find.futures:
             got = f.result() if f.done() and not f.cancelled() and f.exception() is None else None
             bodies.extend(got if isinstance(got, list) else [got])   # a read job: its photos'
-        return merge(bodies)
+        return bodies
+
+    def _merged(self, find: Find) -> dict | None:
+        return merge(self._bodies(find))
 
     def view(self, key: str | None, owner: str | None, vision_failed: bool = False) -> dict | None:
         """How a find stands for the person who sent it, once Vision has answered (or, with
         `vision_failed`, the page knows it failed): {"pending": True, "ref"} while photos
-        are out within the wait, then what is shown, or None (nothing to show, not theirs,
-        unknown, past the wait, or Vision still checking)."""
+        are out within the wait, then what is shown, {"connect": why} when the member's
+        iNat isn't connected (not after a failure: there the page offers Retry), or None
+        (nothing to show, not theirs, unknown, past the wait, or Vision still checking)."""
         find = self.finds.get(key or "")
         if find is None or not owner or find.owner != owner:
             return None
@@ -444,6 +465,9 @@ class Suggestions:
                 return {"pending": True, "ref": find.key}
             if not any(f.done() for f in find.futures):
                 return None
+        why = None if vision_failed else connect_needed(self._bodies(find))
+        if why is not None:
+            return {"connect": why, "lines": [], "not_fungus": None, "full": None}
         return shown(self._merged(find), names, find.full)
 
     def _forget_old(self) -> None:

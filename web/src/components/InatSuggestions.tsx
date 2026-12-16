@@ -1,14 +1,24 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Loader2 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { inatApi } from "@/lib/api";
-import { fullRows, GIVE_UP_MS, inatState, pollInterval, settledView, topRows, type InatView } from "@/lib/inatSuggestions";
+import { ChevronRight, ExternalLink, Loader2, X } from "lucide-react";
+import { api, inatApi } from "@/lib/api";
+import { CONNECT_TEXT, connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatState,
+         pollInterval, settledView, topRows, type InatConnect, type InatView } from "@/lib/inatSuggestions";
 
 const italic = (rank: string) => (rank === "species" || rank === "genus" ? "sci" : "");
 
-/** iNaturalist's suggestions, below MycoMap Vision's answer: names Vision doesn't give, and
- *  "may not be a fungus" when iNat is confident. `initial` came with Vision's answer; with
+/** The viewer's localStorage; reading `window.localStorage` itself can throw (blocked site data). */
+function browserStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** iNaturalist's suggestions, right under MycoMap Vision's answer, in its card (Steve,
+ *  2026-12-15): names Vision doesn't give, and "may not be a fungus" when iNat is confident;
+ *  for a member whose iNat isn't connected, how to connect it. `initial` came with Vision's answer; with
  *  `visionFailed` there was none, so nothing shows until the server says how it stands
  *  (off, or no iNat account: nothing at all). */
 export function InatSuggestions({ initial, visionFailed = false }: {
@@ -38,33 +48,76 @@ export function InatSuggestions({ initial, visionFailed = false }: {
   if (state === "none" || !view) return null;
   if (view.pending) {
     return (
-      <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-testid="text-inat-checking">
+      <p className={`${STRIP} flex items-center gap-2 text-sm text-muted-foreground`} data-testid="text-inat-checking">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking iNaturalist…
       </p>
     );
   }
+  if (view.connect) return <ConnectInat why={view.connect} />;
+  return <InatSecondOpinion view={view} visionFailed={visionFailed} />;
+}
+
+/** A strip of Vision's card, between its answer and what follows. */
+const STRIP = "border-b border-[#A87146]/10 px-4 py-4 sm:px-6";
+
+export function InatSecondOpinion({ view, visionFailed = false }: {
+  view: Extract<InatView, { lines: unknown }>; visionFailed?: boolean;
+}) {
   return (
-    <Card className="mt-6" data-testid="section-inat-suggestions">
-      <CardContent className="space-y-3 px-4 py-4 sm:px-6">
-        {view.not_fungus && (
-          <p className="text-sm font-medium text-[#8a4b1f]" data-testid="text-inat-not-fungus">
-            {view.not_fungus.label}
-          </p>
-        )}
-        {view.lines.length > 0 && (
-          <ul className="space-y-1.5">
-            {view.lines.map((l) => (
-              <li key={l.taxon_id} className="flex flex-wrap items-baseline gap-x-2 text-sm"
-                  data-testid="row-inat-suggestion">
-                <span className={`font-medium text-[#4a3728] ${italic(l.rank)}`}>{l.name}</span>
-                <span className="text-muted-foreground">{l.label}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {view.full && view.full.length > 0 && <FullResponse view={view} />}
-      </CardContent>
-    </Card>
+    <section className={`${STRIP} space-y-3`} data-testid="section-inat-suggestions">
+      <h3 className="text-sm font-semibold text-[#4a3728]">Second opinion from iNaturalist</h3>
+      {view.not_fungus && (
+        <p className="text-sm font-medium text-[#8a4b1f]" data-testid="text-inat-not-fungus">
+          {view.not_fungus.label}
+        </p>
+      )}
+      {view.lines.length > 0 && (
+        <ul className="space-y-1.5">
+          {view.lines.map((l) => (
+            <li key={l.taxon_id} className="flex flex-wrap items-baseline gap-x-2 text-sm"
+                data-testid="row-inat-suggestion">
+              <span className={`font-medium text-[#4a3728] ${italic(l.rank)}`}>{l.name}</span>
+              <span className="text-muted-foreground">{l.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!view.not_fungus && view.lines.length === 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="text-inat-nothing-new">
+          {visionFailed ? "No confident fungus name." : "No confident fungus name that MycoMap Vision didn't already give."}
+        </p>
+      )}
+      {view.full && view.full.length > 0 && <FullResponse view={view} />}
+    </section>
+  );
+}
+
+/** For a member whose iNaturalist isn't connected (or for sign-in only): how to get the
+ *  second opinion, until they close it. */
+function ConnectInat({ why }: { why: InatConnect }) {
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
+  const member = me.data?.user?.id;
+  const [closed, setClosed] = useState(false);
+  if (closed || connectDismissed(browserStorage(), member)) return null;
+  return <ConnectNote why={why} onClose={() => { dismissConnect(browserStorage(), member); setClosed(true); }} />;
+}
+
+export function ConnectNote({ why, onClose }: { why: InatConnect; onClose: () => void }) {
+  return (
+    <div className={`${STRIP} flex items-start justify-between gap-3`} data-testid="note-inat-connect">
+      <div className="min-w-0 space-y-0.5">
+        <a href={INAT_CONNECT_URL} target="_blank" rel="noreferrer" data-testid="link-inat-connect"
+           className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4f7a43] underline underline-offset-2">
+          {CONNECT_TEXT} <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </a>
+        <p className="text-xs text-muted-foreground">{connectNote(why)}</p>
+      </div>
+      <button type="button" onClick={onClose} aria-label="Hide this note" title="Hide this note"
+              className="-mr-1 shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted"
+              data-testid="button-inat-connect-close">
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+    </div>
   );
 }
 
