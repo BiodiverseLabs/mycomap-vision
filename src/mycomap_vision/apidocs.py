@@ -96,11 +96,9 @@ LIFE_EXAMPLE = {
     "suggestions": [{"name": "Asclepias syriaca", "common_name": "common milkweed",
                      "inat_taxon_id": 47911, "kind": "plant", "recorded_there": True}],
     "message": None, "hint": None, "region": "IN",
-    "second_opinion": {"source": "iNaturalist", "status": "ok", "agrees_on": "species",
-                       "message": "iNaturalist suggests the same species.",
-                       "genus": {"name": "Asclepias", "inat_taxon_id": 47906, "score": 97.1},
-                       "species": [{"name": "Asclepias syriaca", "inat_taxon_id": 47911,
-                                    "score": 88.4}]},
+    "second_opinion": {"source": "iNaturalist", "status": "ok", "names": [
+        {"rank": "species", "name": "Asclepias speciosa", "inat_taxon_id": 62292, "score": 82.0,
+         "label": "iNaturalist suggests · 82%"}]},
     "model": {"name": "General names of life", "species": 128903,
               "covers": "species recorded in the United States or Canada"},
     "usage": {"plan": "member", "used": 13, "limit": 300, "period": "2026-12",
@@ -210,12 +208,12 @@ def outline(enabled: dict[str, bool]) -> dict:
                      "`suggestions` always lists up to five species, likeliest first. "
                      "`recorded_there` says whether iNaturalist has at least 10 records of it in "
                      "the `region`, and is `null` without one.",
-                     "`second_opinion` is what iNaturalist suggests for the same photos, asked with "
-                     "the token owner's own linked iNaturalist account. `agrees_on` is the finest "
-                     "rank both name first (`species`, `genus`, `family` or `null`). It never "
-                     "changes `answer`. `status` is `ok`, `not_connected` (link iNaturalist on "
-                     "mycomap.org) or `unavailable`; the whole field is `null` when nobody was "
-                     "asked.",
+                     "`second_opinion.names` holds what iNaturalist suggests for the same photos and "
+                     "this answer doesn't give: at most three names, each at 70 or more. It is empty "
+                     "when iNaturalist agrees or isn't sure, and never changes `answer`. It is asked "
+                     "with the token owner's own linked iNaturalist account. `status` is `ok`, "
+                     "`not_connected` (link iNaturalist on mycomap.org) or `unavailable`; the whole "
+                     "field is `null` when nobody was asked.",
                      "Our own names carry no percentage: they were measured as too high. The "
                      "`score` in `second_opinion` is iNaturalist's.",
                      "`kind` is `plant`, `moss_or_liverwort`, `lichen`, `fungus`, `slime_mold`, "

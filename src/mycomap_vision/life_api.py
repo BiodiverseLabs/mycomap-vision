@@ -117,8 +117,8 @@ def register(app: FastAPI, *, identifier: life.LifeIdentifier,
         quotas.count(cred, 0 if same_find else 1, len(photos))
         if not same_find:
             quotas.remember_counted(cred, client_ref)
-        names, tops = out.pop("names_compared"), out.pop("tops")
-        out["second_opinion"] = heard(asked, tops)
+        names, given = out.pop("names_compared"), out.pop("given")
+        out["second_opinion"] = heard(asked, given)
         timing = timer.block()
         body = {"request_id": request_id, "photos": len(photos), **out,
                 "model": {"name": NAME, "species": names,
@@ -136,12 +136,12 @@ def register(app: FastAPI, *, identifier: life.LifeIdentifier,
                 for i, image in enumerate(images[:INAT_PHOTOS])]
         return [f for f in sent if f is not None]
 
-    def heard(asked: list[Future] | None, tops: dict) -> dict | None:
+    def heard(asked: list[Future] | None, given: list[str]) -> dict | None:
         if asked is None:
             return None
         wait(asked, timeout=INAT_WAIT)
         # `_send` answers None for a failure, so a result never raises.
-        return life.second_opinion([f.result() for f in asked if f.done()], tops)
+        return life.second_opinion([f.result() for f in asked if f.done()], given)
 
     def vectors(images: list, rank: int, timer: "apiv1.Timer") -> np.ndarray:
         """Each photo's frozen vector, a photo at a time in the model queue."""

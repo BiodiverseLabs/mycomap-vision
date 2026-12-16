@@ -18,8 +18,8 @@ From the photos to an answer:
    (`finest`): a slime mold is named to family.
 4. The likeliest genus is always given, marked sure or not, and five species, likeliest first
    (Steve, 2026-12-16: "it should report likely genus X and then show species as well").
-5. iNaturalist's own suggestions, when there are any, are set beside it (`second_opinion`).
-   They never change the answer.
+5. A name iNaturalist is confident of and the answer doesn't give is set beside it
+   (`second_opinion`), as for fungi. It never changes the answer.
 
 The chances themselves are not given out. Measured on 2026-12-16, they were too high once the
 place was used (75% stated, 69% right).
@@ -51,7 +51,7 @@ PLANT, MOSS, LICHEN, FUNGUS, SLIME, INSECT, SPIDER, ANIMAL, OTHER = KINDS = (
     "plant", "moss_or_liverwort", "lichen", "fungus", "slime_mold", "insect", "spider",
     "animal", "other")
 OFF = 2.0                         # a bar no chance reaches
-SPECIES, GENUS, FAMILY = 0, 1, 2  # into RANKS
+SPECIES, GENUS = 0, 1             # into RANKS
 
 UNSURE = "Not sure from these photos. The closest names are below."
 USE_FUNGUS = ("This looks like a fungus. POST /identify compares it with DNA-verified fungi and "
@@ -173,14 +173,14 @@ class LifeIdentifier:
                         "kind": KINDS[self._kind[r][i]]}
         return None
 
-    def tops(self, chances: list[np.ndarray]) -> dict[str, int | None]:
-        """The likeliest species, genus and family by themselves, as taxon ids."""
-        out = {}
-        for r in (SPECIES, GENUS, FAMILY):
-            p = np.where(self._ids[r] > 0, chances[r], -1.0)
-            i = int(p.argmax())
-            out[RANKS[r]] = int(self._ids[r][i]) if p[i] > 0 else None
-        return out
+    def given(self, chances: list[np.ndarray], *named: dict | None) -> list[str]:
+        """The names the answer gives, as the fungus answers count them: those it states and
+        every species and genus at inat_suggest.GIVEN_AT or more."""
+        from .inat_suggest import GIVEN_AT
+        ids = {t["inat_taxon_id"] for t in named if t}
+        for r in (SPECIES, GENUS):
+            ids |= set(self._ids[r][chances[r] >= GIVEN_AT].tolist())
+        return sorted(self.taxa[i][0] for i in ids if i > 0)
 
     def likely_genus(self, chances: list[np.ndarray], rule: Rule,
                      answer: dict | None) -> dict | None:
@@ -204,8 +204,8 @@ class LifeIdentifier:
 
     def identify(self, base_vectors: np.ndarray, region: str | None = None) -> dict:
         """The answer for the photos of one thing: {"summary", "answer", "likely_genus",
-        "suggestions", "message", "hint", "region"}, and for the caller to take out, "tops"
-        (what second_opinion compares) and "names_compared". No chance is stated (the module's
+        "suggestions", "message", "hint", "region"}, and for the caller to take out, "given"
+        (what second_opinion leaves out) and "names_compared". No chance is stated (the module's
         note)."""
         if region is not None and region not in self.regions:
             raise ValueError(f"unknown state or province {region!r}")
@@ -213,7 +213,6 @@ class LifeIdentifier:
         records = None if region is None else self.records(region)
         chances = self.chances(self.scores(base_vectors), records, rule)
         answer = self.decide(chances, rule)
-        tops = self.tops(chances)
         genus = self.likely_genus(chances, rule, answer)
         p = np.where(self._ids[0] > 0, chances[0], -1.0)
         listed = [int(i) for i in np.argsort(-p, kind="stable")[:TOP] if p[i] > 0]
@@ -225,7 +224,8 @@ class LifeIdentifier:
         kind = answer["kind"] if answer else (suggestions[0]["kind"] if suggestions else None)
         message = UNSURE if answer is None else None
         return {"summary": summary(answer, genus), "answer": answer, "likely_genus": genus,
-                "suggestions": suggestions, "message": message, "tops": tops,
+                "suggestions": suggestions, "message": message,
+                "given": self.given(chances, answer, genus),
                 "hint": USE_FUNGUS if kind == FUNGUS else None,
                 "region": region, "names_compared": int((self._ids[0] > 0).sum())}
 
@@ -249,47 +249,28 @@ def summary(answer: dict | None, genus: dict | None) -> str:
 
 # --- iNaturalist beside it --------------------------------------------------------------------
 
-OPINION_RANKS = ("species", "genus", "family")
-OPINION_SPECIES = 3
-AGREES = {"species": "iNaturalist suggests the same species.",
-          "genus": "iNaturalist suggests the same genus, not the same species.",
-          "family": "iNaturalist suggests the same family, not the same genus.",
-          None: "iNaturalist suggests something else."}
+def second_opinion(bodies: list[dict | None], given: list[str]) -> dict:
+    """What iNaturalist suggests for the same photos that the answer doesn't `given`: confident
+    disagreements only, by the fungus answers' own rules (inat_suggest.py: 70 or more, the best
+    over the photos, no genus of a species already given, three at most; Steve, 2026-12-16:
+    "as with fungi ... only be highlighted if it disagrees"). `score` is iNaturalist's own,
+    0 to 100. No names when it agrees or isn't sure.
 
-
-def second_opinion(bodies: list[dict | None], tops: dict[str, int | None]) -> dict:
-    """iNaturalist's suggestions for the same photos (inat_suggest.py: mycomap.org's answer for
-    each photo, asked for in full), averaged over them, and the finest rank at which its first
-    name is the answer's likeliest too. `score` is iNaturalist's own number, 0 to 100."""
-    from .inat_suggest import connect_needed
-    full = [b["full_response"] for b in bodies if isinstance(b, dict) and b.get("status") == "ok"
-            and isinstance(b.get("full_response"), dict)]
-    if not full:
-        return opinion("not_connected" if connect_needed(bodies) else "unavailable")
-    held: dict[str, dict[int, dict]] = {rank: {} for rank in OPINION_RANKS}
-    for photo in full:
-        for c in photo.get("results") or []:
-            if c.get("rank") in held and isinstance(c.get("score"), (int, float)):
-                at = held[c["rank"]].setdefault(
-                    int(c["taxon_id"]),
-                    {"name": c["name"], "inat_taxon_id": int(c["taxon_id"]), "score": 0.0})
-                at["score"] += c["score"] / len(full)
-    best = {rank: [{**c, "score": round(c["score"], 1)}
-                   for c in sorted(found.values(), key=lambda c: (-c["score"], c["name"]))]
-            for rank, found in held.items()}
-    if not any(best.values()):
-        return opinion("unavailable")
-    same = next((rank for rank in OPINION_RANKS
-                 if best[rank] and best[rank][0]["inat_taxon_id"] == tops.get(rank)), None)
-    return {**opinion("ok"), "agrees_on": same, "message": AGREES[same],
-            "genus": best["genus"][0] if best["genus"] else None,
-            "species": best["species"][:OPINION_SPECIES]}
-
-
-def opinion(status: str) -> dict:
-    """A second opinion with nothing in it, and why."""
-    return {"source": "iNaturalist", "status": status, "agrees_on": None, "message": None,
-            "genus": None, "species": []}
+    `bodies` are mycomap.org's answers for each photo, asked for in full: its own `candidates`
+    hold fungi only."""
+    from . import inat_suggest as inat
+    asked = [b if not isinstance(b, dict) else
+             {**b, "candidates": [c for c in (b.get("full_response") or {}).get("results") or []
+                                  if c.get("rank") in ("species", "genus")]}
+             for b in bodies]
+    merged = inat.merge(asked)
+    if merged is None:
+        status = "not_connected" if inat.connect_needed(bodies) else "unavailable"
+        return {"source": "iNaturalist", "status": status, "names": []}
+    return {"source": "iNaturalist", "status": "ok", "names": [
+        {"rank": c["rank"], "name": c["name"], "inat_taxon_id": c["taxon_id"],
+         "score": c["score"], "label": c["label"]}
+        for c in inat.lines(merged, {inat.name_key(n) for n in given})]}
 
 
 # --- making the list ------------------------------------------------------------------------

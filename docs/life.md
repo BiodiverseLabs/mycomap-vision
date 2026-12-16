@@ -56,9 +56,10 @@ Refusals: 400 `too_many_photos`, 400 `bad_request` (unknown `region`, long `clie
 
 Up to three of the photos also go to mycomap.org, which asks iNaturalist's computer vision with
 the linked account of the member whose token it is, as under the fungus answers
-([api.md](api.md) §3.3; mycomap.org's docs/inat-suggestions.md). `second_opinion` holds its
-genus, its first three species with iNaturalist's own scores, and `agrees_on`: the finest of
-species, genus and family that both name first. It never changes `answer`.
+([api.md](api.md) §3.3; mycomap.org's docs/inat-suggestions.md). `second_opinion.names`
+holds only what iNaturalist is confident of and the answer doesn't give, by the fungus answers'
+own rules: a species or genus at 70 or more, at most three. It is empty when iNaturalist agrees
+or isn't sure, and never changes `answer`.
 
 - It runs while Vision reads the photos. A finished answer waits for it 4 seconds at most.
 - No place goes with the photos, not the state either.

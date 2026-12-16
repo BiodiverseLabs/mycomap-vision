@@ -149,39 +149,54 @@ def test_a_genus_it_can_t_be_sure_of_says_so():
 
 # --- iNaturalist's second opinion ---------------------------------------------------------------
 
-TOPS = {"species": 11, "genus": 110, "family": 1100}
+GIVEN = ["Asclepias syriaca", "Asclepias"]
 
 
 def inat(*results, status="ok"):
     return {"status": status, "full_response": {"common_ancestor": None, "results": [
-        {"taxon_id": t, "name": f"iNat {t}", "rank": r, "score": s} for t, r, s in results]}}
+        {"taxon_id": i, "name": n, "rank": r, "score": s}
+        for i, (n, r, s) in enumerate(results, start=1)]}}
 
 
-@pytest.mark.parametrize("species, genus, family, agrees", [
-    (11, 110, 1100, "species"), (12, 110, 1100, "genus"), (99, 990, 1100, "family"),
-    (99, 990, 9900, None)])
-def test_inaturalist_agrees_at_the_finest_rank_both_name_first(species, genus, family, agrees):
-    out = life.second_opinion([inat((species, "species", 80.0), (genus, "genus", 90.0),
-                                    (family, "family", 95.0), (5, "order", 99.0))], TOPS)
-    assert out["status"] == "ok" and out["agrees_on"] == agrees
-    assert out["genus"] == {"name": f"iNat {genus}", "inat_taxon_id": genus, "score": 90.0}
-    assert out["message"] == life.AGREES[agrees]
+def names(*photos):
+    return [n["name"] for n in life.second_opinion(list(photos), GIVEN)["names"]]
 
 
-def test_inaturalist_s_scores_are_averaged_over_the_photos_it_answered():
-    out = life.second_opinion([inat((11, "species", 80.0)), inat((12, "species", 90.0)),
-                               inat((11, "species", 40.0)), None], TOPS)
-    assert [(s["inat_taxon_id"], s["score"]) for s in out["species"]] == [(11, 40.0), (12, 30.0)]
+def test_inaturalist_is_heard_only_where_it_disagrees():
+    assert names(inat(("Asclepias syriaca", "species", 95.0), ("Asclepias", "genus", 99.0))) == []
+    assert names(inat(("Apocynum cannabinum", "species", 82.0), ("Apocynum", "genus", 90.0),
+                      ("Gentianales", "order", 99.0))) == ["Apocynum cannabinum"]
+
+
+def test_a_species_of_the_same_genus_is_a_disagreement():
+    assert names(inat(("Asclepias speciosa", "species", 88.0))) == ["Asclepias speciosa"]
+
+
+def test_a_name_inaturalist_isn_t_confident_of_is_left_out():
+    assert names(inat(("Apocynum cannabinum", "species", 69.0))) == []
+
+
+def test_a_name_is_taken_at_its_best_photo_and_labelled_as_for_fungi():
+    out = life.second_opinion([inat(("Apocynum cannabinum", "species", 71.0)), None,
+                               inat(("Apocynum cannabinum", "species", 82.4))], GIVEN)
+    assert out["status"] == "ok" and out["names"] == [
+        {"rank": "species", "name": "Apocynum cannabinum", "inat_taxon_id": 1, "score": 82.4,
+         "label": "iNaturalist suggests · 82%"}]
 
 
 @pytest.mark.parametrize("bodies, status", [
-    ([], "unavailable"), ([None], "unavailable"), ([inat()], "unavailable"),
+    ([], "unavailable"), ([None], "unavailable"),
     ([{"status": "inat_unavailable"}], "unavailable"),
     ([{"status": "no_inat_account"}], "not_connected"),
     ([{"status": "inat_reconnect"}], "not_connected")])
 def test_no_second_opinion_says_why(bodies, status):
-    out = life.second_opinion(bodies, TOPS)
-    assert out["status"] == status and out["agrees_on"] is None and out["species"] == []
+    out = life.second_opinion(bodies, GIVEN)
+    assert out["status"] == status and out["names"] == []
+
+
+def test_the_answer_gives_the_names_it_states_and_those_at_five_percent():
+    given = identifier().identify(photo(n0=1.0, n2=1.0)[None])["given"]
+    assert given == ["Taxon 11", "Taxon 110", "Taxon 12"]
 
 
 class OnBase(Const):
@@ -321,7 +336,8 @@ class FakeInat:
 
 
 MEMBER = bearer(app_token(uid="member-7"))
-SAYS_11 = inat((11, "species", 82.0), (110, "genus", 91.0), (1100, "family", 97.0))
+SAYS_11 = inat(("Taxon 11", "species", 82.0), ("Taxon 110", "genus", 91.0))
+SAYS_ELSE = inat(("Taxon 77", "species", 82.0))
 
 
 def with_inat(conn, tmp_path, monkeypatch, answer, **kw):
@@ -331,13 +347,19 @@ def with_inat(conn, tmp_path, monkeypatch, answer, **kw):
 
 
 def test_a_member_gets_inaturalist_s_opinion_from_their_own_account(conn, tmp_path, monkeypatch):
-    fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
+    fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_ELSE)
     body = ask(client, BEETLE, headers=MEMBER, region="IN").json()
-    assert body["second_opinion"]["agrees_on"] == "species"
+    assert [n["name"] for n in body["second_opinion"]["names"]] == ["Taxon 77"]
     assert body["answer"]["inat_taxon_id"] == 11, "the answer is never changed by it"
     (sent,) = fake.sent
     assert sent["org_user_id"] == "member-7" and sent["full"] == "1"
     assert "lat" not in sent and "IN" not in sent.values(), "no place goes with the photo"
+
+
+def test_an_inaturalist_that_agrees_says_nothing(conn, tmp_path, monkeypatch):
+    _, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
+    assert ask(client, BEETLE, headers=MEMBER).json()["second_opinion"] == {
+        "source": "iNaturalist", "status": "ok", "names": []}
 
 
 def test_at_most_three_photos_go_to_inaturalist(conn, tmp_path, monkeypatch):
