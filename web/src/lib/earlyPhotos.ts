@@ -6,11 +6,10 @@
  * they did before.
  */
 
-/** The longest side sent. At 1,600 px and 0.9, Vision's closest specimens change no more than
- *  when the full-size photo is saved again (60 phone and camera photos, 2026-12-16); the
- *  model itself reads 336 px. */
+/** The longest side sent. Vision's closest specimens then change no more than when the
+ *  full-size photo is saved again (60 photos, 2026-12-16); the model itself reads 336 px. */
 export const LONG_SIDE = 1600;
-export const JPEG_QUALITY = 0.9;
+export const JPEG_QUALITY = 0.92;
 /** A photo already this light goes as it is. */
 const LIGHT_BYTES = 600_000;
 /** Formats whose place and date this page reads itself (photoPlaceDate.ts), which a copy
@@ -29,19 +28,21 @@ export function copySize(width: number, height: number, bytes: number): { width:
  *  or can't be made in this browser. */
 export async function lighterCopy(file: File): Promise<File> {
   if (!COPIED.includes(file.type) || typeof createImageBitmap === "undefined") return file;
-  let bitmap: ImageBitmap | undefined;
+  let bitmap: ImageBitmap | undefined, small: ImageBitmap | undefined;
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    // Colours as the file has them: many phones save with a colour profile, which the model
+    // has never seen applied. Converting them changed its closest specimen for more photos.
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image", colorSpaceConversion: "none" });
     const size = copySize(bitmap.width, bitmap.height, file.size);
     if (!size) return file;
+    small = await createImageBitmap(bitmap, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: "high" });
     const canvas = document.createElement("canvas");
     Object.assign(canvas, size);
     const ctx = canvas.getContext("2d");
     if (!ctx) return file;
-    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = "#fff";                        // a see-through PNG: on white, not black
     ctx.fillRect(0, 0, size.width, size.height);
-    ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+    ctx.drawImage(small, 0, 0, size.width, size.height);
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", JPEG_QUALITY));
     canvas.width = canvas.height = 0;              // iOS frees a canvas's memory only then
     return blob && blob.size < file.size ? new File([blob], file.name, { type: "image/jpeg" }) : file;
@@ -49,6 +50,7 @@ export async function lighterCopy(file: File): Promise<File> {
     return file;
   } finally {
     bitmap?.close();
+    small?.close();
   }
 }
 
