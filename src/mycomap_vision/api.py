@@ -5015,7 +5015,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             if target == bundle_root or target.is_relative_to(bundle_root):
                 raise HTTPException(404, "not found")
             if path and target.is_file() and target.is_relative_to(root):
-                return FileResponse(target)
+                # A built asset's name carries a hash of what is in it, so a browser may keep
+                # it for good: a new build has new names (Steve, 2026-12-16).
+                kept = target.is_relative_to(root / "assets")
+                return FileResponse(target, headers=ASSET_CACHE if kept else None)
             # The site ships favicon.png; a browser's own /favicon.ico gets it too.
             if path == "favicon.ico" and (root / "favicon.png").is_file():
                 return FileResponse(root / "favicon.png", media_type="image/png")
@@ -5033,6 +5036,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     return app
 
+
+ASSET_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 # The site's default model (MV_SITE_DEFAULT_BACKBONE) as the page shell carries it, so every
 # page names a named model as the setting says, from its first paint: "(beta)" only while it
