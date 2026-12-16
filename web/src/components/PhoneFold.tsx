@@ -6,6 +6,9 @@ import { ChevronRight } from "lucide-react";
 
 const PHONE = "(max-width: 639px)";
 
+// One reader for the page and for a render to text (its tests).
+const onPhone = () => globalThis.matchMedia?.(PHONE).matches ?? false;
+
 export function usePhone(): boolean {
   return useSyncExternalStore(
     (changed) => {
@@ -13,8 +16,8 @@ export function usePhone(): boolean {
       m?.addEventListener("change", changed);
       return () => m?.removeEventListener("change", changed);
     },
-    () => window.matchMedia?.(PHONE).matches ?? false,
-    () => false,
+    onPhone,
+    onPhone,
   );
 }
 
