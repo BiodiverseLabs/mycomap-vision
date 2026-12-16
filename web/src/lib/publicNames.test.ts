@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  answerModels, OPEN_V1, PUBLIC_METHOD_LABEL, publicMethodLabel, publicModelName, SERVED_V1, siteDefaultFromPage, V2_BETA,
+  answerModels, OPEN_V1, PUBLIC_METHOD_LABEL, plainMethod, publicMethodLabel, publicModelName, SERVED_V1, siteDefaultFromPage, V2_BETA,
   visionVersion,
 } from "./publicNames";
 import { MODEL_CREDIT_LINE, modelName, releaseNote } from "./publicView";
@@ -60,6 +60,8 @@ function publicSources(): string[] {
   for (const m of app.matchAll(/import \{([^}]+)\} from "@\/(pages\/\w+)"/g)) {
     for (const name of m[1].split(",").map((s) => s.trim()).filter(Boolean)) fileOf.set(name, `${m[2]}.tsx`);
   }
+  // Pages that load when opened.
+  for (const m of app.matchAll(/const (\w+) = lazy\(\(\) => import\("@\/(pages\/\w+)"\)/g)) fileOf.set(m[1], `${m[2]}.tsx`);
   const pages = [...app.matchAll(/<Route path="([^"]+)" component=\{(\w+)\}/g)]
     .filter(([, path]) => !path.startsWith("/research"))
     .map(([, , component]) => fileOf.get(component)!);
@@ -231,9 +233,16 @@ test("a kept run names every model behind its answers, each once", () => {
   assert.equal(answerModels([undefined], null), "MycoMap Vision");
 });
 
+test("the model line says what a model uses, never how it scores", () => {
+  assert.equal(plainMethod("nearest+mean-records-balanced+place"), "uses photos, place and date");
+  assert.equal(plainMethod("species-mean+prior"), "uses photos, place and date");
+  assert.equal(plainMethod("nearest+mean-records-balanced"), "uses photos only");
+  assert.equal(plainMethod("ft-head"), "uses photos only");
+});
+
 test("every answer surface on the site names its model", () => {
   // The answer card's footer (Identify, a comparison, "from a link", a kept run's page).
-  assert.match(read("pages/Identify.tsx"), /\{publicModelName\(r\.model\.backbone\)\} · \{publicMethodLabel\(r\.model\.method\)\}/);
+  assert.match(read("pages/Identify.tsx"), /\{publicModelName\(r\.model\.backbone\)\} · \{plainMethod\(r\.model\.method\)\}/);
   assert.match(read("pages/Run.tsx"), /<ResultCard key=/);
   assert.match(read("pages/Run.tsx"), /answerModels\(r\.results\.map\(\(res\) => res\.model\?\.backbone\)\)/);
   // The home page's example answer, and a Human Feedback re-ask.

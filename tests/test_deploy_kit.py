@@ -85,7 +85,7 @@ def test_the_review_token_never_reaches_nginx_logs():
         assert "error_log /var/log/nginx/error.log crit;" in directives(locs[name]), name
     tls = conf[conf.index("listen 443"):]
     server = tls[:tls.index("location /")]
-    assert "access_log /var/log/nginx/access.log combined if=$mv_log_request;" in server
+    assert "access_log /var/log/nginx/access.log mv_timed if=$mv_log_request;" in server
     # The map nginx evaluates, tried here with Python's re (same syntax for these patterns):
     # 0 = not logged. The sign-in redirect carries the token in returnTo.
     block = re.search(r"map \$request_uri \$mv_log_request \{(.*?)\n\}", conf, re.S).group(1)
@@ -102,6 +102,29 @@ def test_the_review_token_never_reaches_nginx_logs():
     for uri in ("/", "/research/benchmarks", "/api/identify", "/r/abc123",
                 "/auth/signin?returnTo=%2Fabout"):
         assert logged(uri), uri
+
+
+def test_scripts_styles_and_answers_are_sent_compressed_but_never_photos_or_the_review_page():
+    locs = locations(read("nginx-vision.conf.template"))
+    site = directives(locs["/"])
+    assert "gzip on;" in site
+    [types] = [x for x in site if x.startswith("gzip_types ")]
+    # What the app calls its files: Python's own table differs by machine, so both names.
+    assert {"text/javascript", "application/javascript", "text/css", "application/json"} <= set(
+        types.rstrip(";").split()[1:])
+    assert "image/jpeg" not in types and "*" not in types
+    for name in ("^~ /review/", "^~ /api/e17/"):
+        assert not [x for x in directives(locs[name]) if x.startswith("gzip")], name
+
+
+def test_the_log_says_how_long_photos_took_to_send_and_still_starts_like_any_nginx_log():
+    conf = read("nginx-vision.conf.template")
+    fmt = re.search(r"log_format mv_timed (.*?);", conf, re.S).group(1)
+    line = "".join(re.findall(r"'([^']*)'", fmt))
+    assert line.startswith('$remote_addr - $remote_user [$time_local] "$request" $status '
+                           '$body_bytes_sent "$http_referer" "$http_user_agent"')
+    assert "rt=$request_time urt=$upstream_response_time len=$request_length" in line
+    assert "proxy_request_buffering on;" in directives(locations(conf)["/"])
 
 
 def test_nginx_accepts_the_largest_request_the_app_allows():

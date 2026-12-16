@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fullRows, GIVE_UP_MS, inatForPage, inatState, newInatRef, pollInterval, POLL_MS, settledView,
-         topRows, type InatView } from "./inatSuggestions";
+import { connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatForPage,
+         inatState, newInatRef, pollInterval, POLL_MS, settledView, topRows, type InatView } from "./inatSuggestions";
 
 const SHOWN: InatView = {
   lines: [{ taxon_id: 1, name: "Russula emetica", rank: "species", score: 82.4, label: "iNaturalist suggests · 82%" }],
@@ -12,6 +12,38 @@ test("nothing from the server (no iNat account, signed out, off) shows nothing",
   assert.equal(inatState(undefined), "none");
   assert.equal(inatState(null), "none");
   assert.equal(inatState({ lines: [], not_fungus: null, full: null }), "none");
+});
+
+test("a member whose iNaturalist isn't connected is offered the connection", () => {
+  assert.equal(inatState({ connect: "none", lines: [], not_fungus: null, full: null }), "connect");
+  assert.equal(inatState({ connect: "sign_in_only", lines: [], not_fungus: null, full: null }), "connect");
+});
+
+test("the connect link asks for full access (sign-in alone gives no second opinion) and returns to a page on mycomap.org", () => {
+  const url = new URL(INAT_CONNECT_URL);
+  assert.equal(url.origin + url.pathname, "https://mycomap.org/auth/inaturalist/authorize");
+  assert.equal(url.searchParams.get("access"), null);
+  assert.equal(url.searchParams.get("returnTo"), "/profile?tab=settings");
+});
+
+test("the note says what connecting allows, and that a sign-in-only connection isn't enough", () => {
+  assert.match(connectNote("none"), /upload your observations to iNaturalist/);
+  assert.doesNotMatch(connectNote("none"), /sign-in only/);
+  assert.match(connectNote("sign_in_only"), /for sign-in only\..*upload your observations/);
+});
+
+test("closing the note keeps it closed for that member only, and blocked browser storage never breaks the page", () => {
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  assert.equal(connectDismissed(store, "m1"), false);
+  dismissConnect(store, "m1");
+  assert.equal(connectDismissed(store, "m1"), true);
+  assert.equal(connectDismissed(store, "m2"), false);
+  assert.equal(connectDismissed(store, undefined), true);      // not known yet who it is: not shown
+  const blocked = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+  assert.equal(connectDismissed(blocked, "m1"), false);
+  assert.doesNotThrow(() => dismissConnect(blocked, "m1"));
+  assert.equal(connectDismissed(null, "m1"), false);
 });
 
 test("while iNat is still out after Vision's answer the page says it is checking, then shows the lines", () => {

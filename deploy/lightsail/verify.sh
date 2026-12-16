@@ -62,6 +62,10 @@ if [[ "$BASE" == https://* ]]; then
   check "http redirects to https"         status_is 301 "http://$HOST/"
   check "security headers"                header_has 'content-security-policy' "$BASE/api/health"
   check "kept out of search engines"      header_has 'x-robots-tag: noindex' "$BASE/api/health"
+  # The page's script: compressed, and kept by the browser (its name changes with each build).
+  script="$(get "$BASE/" | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1)"
+  check "the site's script is compressed" header_has 'content-encoding: ' -H 'Accept-Encoding: gzip' "$BASE$script"
+  check "the site's script is kept"       header_has 'cache-control: .*immutable' "$BASE$script"
   check "certificate good for 14+ days" bash -c \
     "echo | openssl s_client -servername $HOST -connect ${RESOLVE_IP:-$HOST}:443 2>/dev/null | openssl x509 -noout -checkend 1209600"
 fi

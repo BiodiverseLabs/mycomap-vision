@@ -45,12 +45,14 @@ import { keptLine, liveRuns, RUN_ID, runPath, runPhotos } from "@/lib/runLink";
 // The map (Leaflet) loads only when someone opens it: the Identify page stays light.
 const LocationPicker = lazy(() => import("@/components/LocationPicker"));
 import { identifyGate, LIKELY_COPY, SAFETY_LINE, SEQUENCING_URL } from "@/lib/publicView";
-import { capitalize, publicMethodLabel, publicModelName } from "@/lib/publicNames";
+import { capitalize, plainMethod, publicMethodLabel, publicModelName } from "@/lib/publicNames";
 import { SafetyNote } from "@/components/SafetyNote";
 import { canStartOver, startOver } from "@/lib/startOver";
 import { InatSuggestions } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
 import { ContextPanel } from "@/components/ContextPanel";
+import { FOLD_ROW, PhoneFold, usePhone } from "@/components/PhoneFold";
+import { EarlyPhotos, lighterCopy } from "@/lib/earlyPhotos";
 import { inatForPage, newInatRef } from "@/lib/inatSuggestions";
 import { answerSpecies, bestPerPhoto, CONNECT_URL, othersHeading, yoursLine, yoursPanel } from "@/lib/yours";
 import {
@@ -93,6 +95,14 @@ export function IdentifyPage() {
     if (files.every((f) => found.has(f))) setWhere((w) => fillFromPhotos(w, files.map((f) => found.get(f))));
   }, [files, found]);
 
+  // Each photo is sent as it is added, so Identify has less to wait for (lib/earlyPhotos.ts).
+  const [early] = useState(() => new EarlyPhotos({
+    copy: lighterCopy, send: api.photoAhead, drop: api.dropPhotoAhead,
+  }));
+  useEffect(() => {
+    if (gate === "ready" && chosen.length) early.update(files, chosen);
+  }, [early, files, gate, chosen]);
+
   // The photos go with the request, so results keep pointing at the photos they scored
   // even if the picker changes afterwards.
   // A busy server answers "wait": the photos wait in line and the button says so.
@@ -102,7 +112,7 @@ export function IdentifyPage() {
   const run = useMutation({
     mutationFn: (sent: { where: Where; files: File[]; include?: number[]; inatRef?: string }) =>
       api.identify(sent.files, chosen, sent.where, (_attempt, seconds) => setWaiting(seconds), setSentPart,
-                   sent.include ?? [], sent.inatRef),
+                   sent.include ?? [], sent.inatRef, early),
     onMutate: () => setSentPart(null),
     onSettled: () => {
       setWaiting(null);
@@ -246,7 +256,9 @@ export function IdentifyPage() {
   });
   const identify = (
     <IdentifyButton count={files.length} pending={run.isPending} waiting={waiting != null && !viaLink}
-                    disabled={!files.length || !chosen.length || pending || gate === "checking"}
+                    disabled={!files.length || !chosen.length || pending || gate === "checking"
+                      // Their place and date, read here: a photo's copy no longer carries them.
+                      || !files.every((f) => found.has(f))}
                     onClick={startPhotos} />
   );
   const referencePhotos = models.data?.backbones.find((b) => chosen[0]?.startsWith(`${b.backbone}/`))
@@ -384,13 +396,12 @@ export function IdentifyPage() {
                             r={r} urls={shownUrls} photos={shownPhotos ?? r.photos}
                             observation={viaLink ? byLink.data?.observation : undefined}
                             onInclude={pending ? undefined : includePhoto}
-                            runId={i === 0 && !pending ? answer.run?.id : undefined} />
+                            runId={i === 0 && !pending ? answer.run?.id : undefined}
+                            underAnswer={i === 0 && inatShown
+                              ? <InatSuggestions key={`inat@${submittedAt}`} initial={inatShown.initial} />
+                              : undefined} />
               ))}
             </div>
-          )}
-          {/* iNaturalist's suggestions, below Vision's answer and never before it. */}
-          {answer && inatShown && (
-            <InatSuggestions key={`inat@${submittedAt}`} initial={inatShown.initial} />
           )}
           {/* Vision failed or timed out: iNat's lines still show, with a Retry (Steve, 2026-10-25). */}
           {failed && !pending && inatShown && (
@@ -405,7 +416,9 @@ export function IdentifyPage() {
                   </Button>
                 </CardContent>
               </Card>
-              <InatSuggestions key={`inat-failed@${submittedAt}`} initial={inatShown.initial} visionFailed />
+              <div className="mt-6 overflow-hidden rounded-lg border bg-card shadow-sm empty:hidden">
+                <InatSuggestions key={`inat-failed@${submittedAt}`} initial={inatShown.initial} visionFailed />
+              </div>
             </div>
           )}
           </div>
@@ -989,7 +1002,7 @@ function ModelPicker({ models, onChange }: {
   // it keeps its choices, and a second model to compare.
   const [open, setOpen] = useState(false);
   const summary = backbone && method
-    ? `${publicModelName(backbone)} · ${publicMethodLabel(method)}${secondKey && secondKey !== first ? " · and a second model" : ""}`
+    ? `${publicModelName(backbone)} · ${plainMethod(method)}${secondKey && secondKey !== first ? " · and a second model" : ""}`
     : null;
   return (
     <div data-testid="box-model">
@@ -1213,7 +1226,9 @@ export function WhatNext({ results, className = "mt-6" }: { results: IdentifyRes
   );
 }
 
-export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
+const PHONE_SPECIMENS = 4;
+
+export function ResultCard({ r, urls, photos, onInclude, runId, observation, underAnswer }: {
   r: IdentifyResult; urls: string[]; photos: number;
   /** Runs it again with a photo counted (true) or left out again (false); none on a run's page. */
   onInclude?: (photo: number, on: boolean) => void;
@@ -1221,11 +1236,16 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
   runId?: string;
   /** The iNat or MO observation the photos are from, linked where some can't be shown here. */
   observation?: { source: ObservationSource; url: string | null } | null;
+  /** Right under Vision's answer, never before it: iNaturalist's second opinion. */
+  underAnswer?: ReactNode;
 }) {
   // null: all photos together (the main answer). A number: that photo on its own.
   const [view, setView] = useState<number | null>(null);
   const [details, setDetails] = useState(false);
-  const [folded, setFolded] = useState(false);
+  // On a phone the chances at every rank start folded, and four specimens show.
+  const phone = usePhone();
+  const [folded, setFolded] = useState(phone);
+  const [allSpecimens, setAllSpecimens] = useState(false);
   const photo = view == null ? null : (r.per_photo.find((p) => p.photo === view) ?? null);
   const ranks = photo ? photo.ranks : r.ranks;
   const specimens = photo ? photo.specimens : r.specimens;
@@ -1241,17 +1261,42 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
   // Every rank's list shows under the answer by default (Steve, 2026-10-18); the button folds it.
   // Without an answer it is the answer. The folded state is kept while switching photos.
   const showRanks = breakdownOpen(folded, answer != null, noRanks);
+  const specimenGrid = specimens.length > 0 && (
+    <div data-testid="section-specimens">
+      <h3 className="text-sm font-semibold text-[#4a3728] mb-2">
+        {photo
+          ? `Closest DNA-verified ${found} to photo ${photo.photo + 1}`
+          : othersHeading(r, found)}
+      </h3>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {(phone && !allSpecimens ? specimens.slice(0, PHONE_SPECIMENS) : specimens).map((s) => (
+          <SpecimenCard key={s.observation_id} s={s} urls={urls} showMatched={!photo} />
+        ))}
+      </div>
+      {phone && !allSpecimens && specimens.length > PHONE_SPECIMENS && (
+        <button type="button" className={`mt-3 ${FOLD_ROW} justify-center`} onClick={() => setAllSpecimens(true)}
+                data-testid="button-all-specimens">
+          Show all {specimens.length} specimens
+        </button>
+      )}
+    </div>
+  );
   return (
     <Card className="overflow-hidden scroll-mt-20" data-result-card>
       <CardContent className="p-0">
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
+        {underAnswer}
         {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}
+          {/* On a phone the specimens to compare with come right after the answer. */}
+          {phone && !photo && specimenGrid}
           {r.per_photo.length > 1 && (
-            <PhotoSwitcher r={r} urls={urls} view={view} setView={setView} observation={observation} />
+            <PhoneFold title={`Each photo on its own (${r.per_photo.length})`} testId="fold-photos">
+              <PhotoSwitcher r={r} urls={urls} view={view} setView={setView} observation={observation} />
+            </PhoneFold>
           )}
           {runId && answer && !gate.notFungus && <WhereLooked runId={runId} r={r} urls={urls} />}
           {!photo && <LeftOutByType r={r} onInclude={onInclude} />}
@@ -1260,8 +1305,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
           <div className="space-y-4">
           {!noRanks && answer && (
             <button type="button" onClick={() => setFolded(!folded)} aria-expanded={!folded}
-                    className="flex w-full items-center justify-between rounded-md border border-[#A87146]/20 px-3 py-2 text-sm text-[#5c4a3a] hover:bg-[#faf9f7]"
-                    data-testid="button-every-rank">
+                    className={FOLD_ROW} data-testid="button-every-rank">
               <span>{breakdownLabel(r.per_photo.length, photo?.photo ?? null)}</span>
               <ChevronRight className={`h-4 w-4 transition-transform ${folded ? "" : "rotate-90"}`} aria-hidden />
             </button>
@@ -1287,24 +1331,13 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
           </div>
           {!photo && !answer && hints.length > 0 && <Hints hints={hints} />}
           {!photo && <YoursSection r={r} urls={urls} topSpecies={topSpecies} />}
-          {specimens.length > 0 && (
-            <div data-testid="section-specimens">
-              <h3 className="text-sm font-semibold text-[#4a3728] mb-2">
-                {photo
-                  ? `Closest DNA-verified ${found} to photo ${photo.photo + 1}`
-                  : othersHeading(r, found)}
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {specimens.map((s) => (
-                  <SpecimenCard key={s.observation_id} s={s} urls={urls} showMatched={!photo} />
-                ))}
-              </div>
-            </div>
+          {(!phone || photo) && specimenGrid}
+          {!photo && !gate.notFungus && bestPerPhoto(r).length > 0 && (
+            <PhoneFold title="Best match per photo" testId="fold-best-per-photo"><BestPerPhoto r={r} urls={urls} /></PhoneFold>
           )}
-          {!photo && !gate.notFungus && <BestPerPhoto r={r} urls={urls} />}
         </div>
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-[#A87146]/10 bg-[#faf9f7] px-4 py-2.5 text-xs text-muted-foreground sm:px-6">
-          <span>{publicModelName(r.model.backbone)} · {publicMethodLabel(r.model.method)}</span>
+          <span>{publicModelName(r.model.backbone)} · {plainMethod(r.model.method)}</span>
           <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-myco-green"
                   aria-expanded={details} onClick={() => setDetails(!details)} data-testid="button-model-details">
             {details ? "Hide details" : "About this answer"}
@@ -1315,6 +1348,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation }: {
                 {num(r.reference.records)} DNA-verified records · {num(r.reference.species)} names ·{" "}
                 {num(r.reference.photos)} photos
               </p>
+              <p>Scored by: {publicMethodLabel(r.model.method)}</p>
               <p>{publicNote(r.confidence_note)}</p>
             </div>
           )}

@@ -35,7 +35,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, Redirec
                                Response)
 from PIL import Image
 
-from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, identifylog, inat, inat_suggest, linkcards, manifest, phototypes,
+from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, linkcards, manifest, phototypes,
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
@@ -574,6 +574,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     linked_accounts = linked_accounts or None
     rate = RateLimiter(*limits.rate)
     in_flight = Gate(limits.max_in_flight)
+    # Photos the Identify page sends as they are added (heldphotos.py), counted apart from
+    # identifications: a find's photos, then one identification that sends none.
+    held_photos = heldphotos.HeldPhotos()
+    photo_rate = RateLimiter(limits.rate[0] * MAX_PHOTOS, limits.rate[1])
 
     @app.middleware("http")
     async def cap_request_size(request: Request, call_next):
@@ -1621,10 +1625,21 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     # A plain (not async) route: FastAPI runs it in a worker thread, so GPU work
     # never blocks the event loop and other requests keep being answered.
     @app.post("/api/identify")
-    def identify(request: Request, photos: list[UploadFile] = File(...),
+    def identify(request: Request, photos: list[UploadFile] = File([]),
                  models_: str = Form("", alias="models"), lat: float | None = Form(None),
                  lng: float | None = Form(None), observed_on: str | None = Form(None),
-                 include: str = Form(""), inat_ref: str | None = Form(None)):
+                 include: str = Form(""), inat_ref: str | None = Form(None),
+                 held: str = Form("")):
+        """`held`: the tokens of photos sent ahead (/api/identify/photo), in order, instead of
+        `photos`. 409 when one is no longer held: the page then sends the photos."""
+        ahead: list[heldphotos.Held] = []
+        if held and not photos:
+            try:
+                ahead = held_photos.get(photo_owner(request), held.split(",")[:MAX_PHOTOS + 1])
+            except heldphotos.Gone:
+                raise HTTPException(409, "the photos sent ahead are gone; send them again") from None
+            photos = [UploadFile(io.BytesIO(h.body), size=len(h.body), filename=f"photo {i + 1}")
+                      for i, h in enumerate(ahead)]
         client = request.client.host if request.client else "unknown"
         wait = rate.check(client)
         if wait:
@@ -1658,11 +1673,69 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 raise HTTPException(503, "busy identifying other photos; try again shortly",
                                     headers={"Retry-After": str(int(e.wait_seconds) + 1)}) from e
             out = run_identify(photos, models_, context, timer, linked_of(request),
-                               person(request), counted_anyway, inat_ref)
+                               person(request), counted_anyway, inat_ref, ahead)
         finally:
             in_flight.leave()
         out["timing"] = timer.block()
         return out
+
+    def photo_owner(request: Request) -> str:
+        """Whose photos sent ahead these are: the signed-in person, else (a site without
+        sign-in) the address."""
+        who = person(request)
+        if who:
+            return f"person:{who.get('sub')}"
+        return f"address:{request.client.host if request.client else 'unknown'}"
+
+    @app.post("/api/identify/photo")
+    def photo_ahead(request: Request, photo: UploadFile = File(...),
+                    models_: str = Form("", alias="models")):
+        """One photo, sent by the Identify page as it is added and read by the model now, so
+        Identify has less to wait for (heldphotos.py). Answers only its token. Any refusal is
+        harmless: the page sends the photo with the identification instead."""
+        client = request.client.host if request.client else "unknown"
+        wait = photo_rate.check(client)
+        if wait:
+            raise HTTPException(429, "too many photos from this address",
+                                headers={"Retry-After": str(int(wait) + 1)})
+        if not in_flight.enter():
+            raise HTTPException(503, "busy identifying other photos",
+                                headers={"Retry-After": "10"})
+        timer = apiv1.Timer()
+        try:
+            try:
+                model_queue.admit(interactive=True)
+            except workqueue.Busy as e:
+                raise HTTPException(503, "busy identifying other photos",
+                                    headers={"Retry-After": str(int(e.wait_seconds) + 1)}) from e
+            bodies: list = []
+            [(image, _)] = decode_photos([photo], timer, None, bodies)
+            wanted = site_models(models_)
+            kept = held_photos.add(photo_owner(request), bodies[0])
+            view = permission_view()
+            for backbone, method in wanted:
+                ident = site_index(backbone, method, view, timer)
+                if kept.parts(ident) is None:
+                    read_ahead(ident, backbone, image, kept, timer)
+        finally:
+            in_flight.leave()
+        return JSONResponse({"token": kept.token, "timing": timer.block()}, headers=NOT_INDEXED)
+
+    @app.post("/api/identify/photo/drop", status_code=204)
+    def drop_photo_ahead(request: Request, payload: dict = Body(...)):
+        """A photo taken back out before Identify: forgotten now rather than in 30 minutes."""
+        held_photos.drop(photo_owner(request), str(payload.get("token") or ""))
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    def read_ahead(ident: Identifier, backbone: str, image, kept: heldphotos.Held,
+                   timer: "apiv1.Timer") -> None:
+        """What the model reads from one photo, kept with it; nothing is scored."""
+        def embed():                                 # the worker holds gpu_lock
+            parts = embed_one(ident, backbone_model(backbone), image)
+            kept.remember(ident, parts)
+            return parts[0][None]
+        model_queue.run(workqueue.Job(key=("ahead", id(ident)), photos=1, embed=embed,
+                                      search=None, finish=lambda vecs, sims: {}, timer=timer))
 
     def decode_photos(photos: list[UploadFile], timer: "apiv1.Timer",
                       hashes: list | None = None, bodies: list | None = None) -> list[tuple]:
@@ -1717,7 +1790,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         interactive: bool = True, higher: bool = False,
                         hidden: np.ndarray | None = None, n_specimens: int = 6,
                         vectors: list | None = None, pooled: list | None = None,
-                        include=(), deep: list | None = None) -> dict:
+                        include=(), deep: list | None = None,
+                        ahead: "list[heldphotos.Held] | None" = None) -> dict:
         """One model's answer through the queue, timed: waiting, embedding, scoring.
         `hidden`: reference columns left out (Identifier.identify_vectors). `vectors`, when
         given, gets the photos' vectors appended (for yours.for_person). `pooled`, when
@@ -1727,7 +1801,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         given, gets the answer's names ten deep (Identifier.identify_vectors)."""
         def embed():                                 # the worker holds gpu_lock
             model = backbone_model(backbone)
-            parts = [embed_one(ident, model, im) for im in images]
+            parts = [p if p is not None else embed_one(ident, model, im)
+                     for im, p in zip(images, ready)]
+            for photo, part in zip(ahead or [], parts):
+                photo.remember(ident, part)
             judged = [p[2] for p in parts]
             verdicts.append(judged if all(v is not None for v in judged) else None)
             tagged = [p[3] for p in parts]
@@ -1747,8 +1824,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                           include=include, deep=deep)
         verdicts: list = []
         tags: list = []
+        # Photos sent ahead, already read by this very model and gate: not read again.
+        ready = [p.parts(ident) for p in ahead] if ahead else [None] * len(images)
         return model_queue.run(workqueue.Job(
-            key=id(ident), photos=len(images), embed=embed, search=ident.nearest.photo_sims,
+            key=id(ident), photos=sum(p is None for p in ready), embed=embed, search=ident.nearest.photo_sims,
             finish=finish, interactive=interactive, timer=timer))
 
     def site_answer(ident: Identifier, vecs, sims, context, may_show, gate, hidden,
@@ -1848,7 +1927,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     def run_identify(photos: list[UploadFile], models_: str, context: "Context",
                      timer: "apiv1.Timer", linked: "yours.Linked | None" = None,
-                     who: dict | None = None, include=(), inat_ref: str | None = None) -> dict:
+                     who: dict | None = None, include=(), inat_ref: str | None = None,
+                     ahead: "list[heldphotos.Held] | None" = None) -> dict:
         """The Identify page's answer to uploaded photos; with run links on, kept under
         its own link (`run`), small copies of the photos with it. `include`: photos to count
         though their photo-type tag would leave them out ("Include anyway")."""
@@ -1874,7 +1954,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             ident = site_index(backbone, method, view, timer)
             vectors: list = []
             pooled = embed_and_score(ident, backbone, images, context, may_show, timer,
-                                     n_specimens=yours.POOL, vectors=vectors, include=include)
+                                     n_specimens=yours.POOL, vectors=vectors, include=include,
+                                     ahead=ahead)
             answered.append((backbone, method, served_version(backbone, method, ident)))
             result, spare = yours.split_pool(pooled)
             vecs = vectors[0] if vectors else None
@@ -5015,7 +5096,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             if target == bundle_root or target.is_relative_to(bundle_root):
                 raise HTTPException(404, "not found")
             if path and target.is_file() and target.is_relative_to(root):
-                return FileResponse(target)
+                # A built asset's name carries a hash of what is in it, so a browser may keep
+                # it for good: a new build has new names (Steve, 2026-12-16).
+                kept = target.is_relative_to(root / "assets")
+                return FileResponse(target, headers=ASSET_CACHE if kept else None)
             # The site ships favicon.png; a browser's own /favicon.ico gets it too.
             if path == "favicon.ico" and (root / "favicon.png").is_file():
                 return FileResponse(root / "favicon.png", media_type="image/png")
@@ -5027,12 +5111,14 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             headers = dict(NOT_INDEXED) if run_path("/" + path) else {}
             # The Identify page asks for its example result while its scripts still load, and
             # opens the way to iNat's photos early (Steve, 2026-10-26: load it with the page).
-            if path == "" and person(request) is not None and example_set():
+            if path == "" and example_set():
                 headers["Link"] = EXAMPLE_PRELOAD
             return HTMLResponse(shell, status_code=status, headers=headers or None)
 
     return app
 
+
+ASSET_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 # The site's default model (MV_SITE_DEFAULT_BACKBONE) as the page shell carries it, so every
 # page names a named model as the setting says, from its first paint: "(beta)" only while it

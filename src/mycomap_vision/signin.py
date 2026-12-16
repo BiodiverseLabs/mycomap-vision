@@ -81,7 +81,10 @@ SHARE_PAGES = ("/", "/about", "/get-involved")
 # even under /research: the paper draft and the experiment registry (the Experiments page
 # opens, and asks a signed-out visitor to sign in to read them).
 RESEARCH_PAGES = ("/models", "/data")
-RESEARCH_API = ("/api/stats", "/api/models", "/api/scoreboard", "/api/prospective",
+RESEARCH_API = (# The Identify page, open to look at (Steve, 2026-12-16): its example, the run
+                # MV_EXAMPLE_RUN names as its link already shows anyone.
+                "/api/example",
+                "/api/stats", "/api/models", "/api/scoreboard", "/api/prospective",
                 "/api/benchmarks", "/api/early-answers",
                 # How it works (a share page, open to anyone): its accuracy summary, never the
                 # sealed test (howgood.py), and the daily seconds per photo, averages only.
@@ -122,6 +125,11 @@ def feedback_read_path(method: str, path: str) -> bool:
 # the identification log's read for the paper (identifylog.py), and the paired v1 / v2 scores
 # (daily_scores.internal_payload).
 SELF_CHECKED = ("/api/identify-log/first", "/api/daily-scores/internal")
+
+
+# What identifying posts to, and a photo sent ahead of it (heldphotos.py).
+IDENTIFY_API = ("/api/identify", "/api/identify/observation", "/api/identify/photo",
+                "/api/identify/photo/drop")
 
 
 def public_page(method: str, path: str) -> bool:
@@ -338,7 +346,7 @@ class SigninConfig:
         if self.dataset_public and method in ("GET", "HEAD") and path.startswith("/api/dataset/"):
             return False
         if self.mode == "identify":
-            return (method == "POST" and path in ("/api/identify", "/api/identify/observation")) or members_only(path)
+            return (method == "POST" and path in IDENTIFY_API) or members_only(path)
         return True
 
     def authorize_url(self, nonce: str) -> str:

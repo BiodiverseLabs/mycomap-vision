@@ -26,9 +26,14 @@ export interface InatFull {
              vision_score?: number | null; seen_nearby?: boolean; in_scope?: boolean }[];
 }
 
+/** Why a member has no iNat answer when connecting iNaturalist would give them one: not
+ *  connected at all, or connected for sign-in only. */
+export type InatConnect = "none" | "sign_in_only";
+
 export type InatView =
   | { pending: true; ref: string }
-  | { pending?: undefined; lines: InatLine[]; not_fungus: InatNotFungus | null; full: InatFull[] | null };
+  | { pending?: undefined; connect?: InatConnect; lines: InatLine[]; not_fungus: InatNotFungus | null;
+      full: InatFull[] | null };
 
 /** How long the page keeps asking, from Vision's answer (the server gives up at 12 s from
  *  the photos' arrival, so this is only a backstop), and how often. */
@@ -53,12 +58,51 @@ export function inatForPage(vision: "checking" | "answered" | "failed", answered
   return ref ? { initial: { pending: true, ref: `site-${ref}` }, visionFailed: true } : null;
 }
 
-export type InatState = "none" | "checking" | "shown";
+export type InatState = "none" | "checking" | "connect" | "shown";
 
 export function inatState(view: InatView | null | undefined): InatState {
   if (!view) return "none";
   if (view.pending) return "checking";
+  if (view.connect) return "connect";
   return view.lines.length || view.not_fungus || view.full?.length ? "shown" : "none";
+}
+
+// --- "Connect iNaturalist for a second opinion" (Steve, 2026-12-15) ---------------------
+
+/** mycomap.org's connect flow with the access asking iNat needs (a signed-out person signs
+ *  in there first); it ends on their mycomap.org settings. */
+export const INAT_CONNECT_URL =
+  "https://mycomap.org/auth/inaturalist/authorize?returnTo=%2Fprofile%3Ftab%3Dsettings";
+
+export const CONNECT_TEXT = "Connect iNaturalist for a second opinion";
+
+/** What the connection does, said before they leave: it is the same full connection
+ *  mycomap.org uses to upload and update a member's observations. */
+export function connectNote(why: InatConnect): string {
+  const does = "also lets MycoMap upload your observations to iNaturalist and keep them up to date.";
+  return why === "sign_in_only"
+    ? `You're connected for sign-in only. The full connection ${does}`
+    : `Connecting ${does}`;
+}
+
+type Store = Pick<Storage, "getItem" | "setItem">;
+const hintKey = (member: string) => `vision-inat-connect-dismissed:${member}`;
+
+/** Closed with its ×, the note stays gone for that member in this browser. */
+export function connectDismissed(store: Store | null, member: string | null | undefined): boolean {
+  if (!member) return true;
+  try {
+    return store?.getItem(hintKey(member)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissConnect(store: Store | null, member: string | null | undefined): void {
+  if (!member) return;
+  try {
+    store?.setItem(hintKey(member), "1");
+  } catch { /* blocked site data: closed for this answer only */ }
 }
 
 /** When to ask again: while pending and within the wait; otherwise never. */

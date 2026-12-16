@@ -123,6 +123,7 @@ def test_the_built_site_is_served_with_client_routes_falling_back_to_index(conn,
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<html>app</html>")
     (dist / "assets" / "a.js").write_text("js")
+    (dist / "mycomap-logo.png").write_bytes(b"png")
     (tmp_path / "secret.txt").write_text("outside")
     seed_two_species(conn, tmp_path)
     conn.commit()
@@ -130,6 +131,11 @@ def test_the_built_site_is_served_with_client_routes_falling_back_to_index(conn,
                                    backbone_loader=lambda n: Const(n), web_dist=dist,
                                    limits=open_limits()))
     assert client.get("/assets/a.js").text == "js"
+    # Built files carry a hash in their name: kept for good. The shell never is, or a deploy
+    # would leave people on the old site; nor is a missing file, which answers with the shell.
+    assert "immutable" in client.get("/assets/a.js").headers["cache-control"]
+    for path in ("/", "/about", "/mycomap-logo.png", "/assets/gone-from-the-last-build.js"):
+        assert "immutable" not in client.get(path).headers.get("cache-control", ""), path
     assert client.get("/models").text == "<html>app</html>"
     assert client.get("/../secret.txt").text != "outside"
     assert client.get("/api/nope").status_code == 404

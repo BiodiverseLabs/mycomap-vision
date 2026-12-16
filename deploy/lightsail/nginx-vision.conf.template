@@ -23,6 +23,13 @@ map $request_uri $mv_log_request {
     default                 1;
 }
 
+# "combined", then how long the request took here, how long the app took, and the request's
+# size in bytes. The app is asked only once a whole request has arrived (proxy_request_buffering),
+# so rt - urt on a POST /api/identify is about how long the photos took to send.
+log_format mv_timed '$remote_addr - $remote_user [$time_local] "$request" '
+                    '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                    'rt=$request_time urt=$upstream_response_time len=$request_length';
+
 server {
     listen 80;
     listen [::]:80;
@@ -53,13 +60,21 @@ server {
     proxy_buffers 8 16k;
     proxy_busy_buffers_size 32k;
 
-    access_log /var/log/nginx/access.log combined if=$mv_log_request;
+    access_log /var/log/nginx/access.log mv_timed if=$mv_log_request;
 
     include /etc/nginx/snippets/mycomap-vision-headers.conf;
     # Not in the snippet: the review page's locations below send no-referrer instead.
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
     location / {
+        # nginx compresses only HTML unless told: the site's script went out at 1.1 MB
+        # instead of 0.3 MB (2026-12-16). Photos are already compressed.
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 5;
+        gzip_min_length 1024;
+        gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
         proxy_pass http://127.0.0.1:<PORT>;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

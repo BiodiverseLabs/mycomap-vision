@@ -44,7 +44,8 @@ class Job:
     photos: int                                     # photos this job embeds
     embed: Callable[[], np.ndarray]                 # -> (n, d) unit vectors to score: the
                                                     # new photos' (and a session's stored ones)
-    search: Callable[[np.ndarray], np.ndarray]      # (n, d) -> (n, reference photos)
+    search: Callable[[np.ndarray], np.ndarray] | None  # (n, d) -> (n, reference photos);
+                                                    # None: only embed (a photo sent ahead)
     finish: Callable[[np.ndarray, np.ndarray], dict]  # (vectors, their sims rows) -> answer
     interactive: bool = True
     timer: object = None                            # apiv1.Timer, or None
@@ -179,8 +180,10 @@ class ModelQueue:
             if not done:
                 return
             start = self.clock()
+            search = done[0][0].search
             try:
-                sims = done[0][0].search(np.concatenate([v for _, v, _ in done]))
+                sims = (search(np.concatenate([v for _, v, _ in done])) if search is not None
+                        else np.empty((sum(len(v) for _, v, _ in done), 0)))
             except Exception as e:  # noqa: BLE001 - the whole pass failed: tell them all
                 for job, _, _ in done:
                     job.future.set_exception(e)
@@ -206,7 +209,8 @@ class ModelQueue:
                     job.timer.photos_embedded += min(job.photos, len(vecs))
                     job.timer.photos_reused += max(0, len(vecs) - job.photos)
                 job.future.set_result(answer)
-        self._learn(sum(len(v) for _, v, _ in done), sum(e for _, _, e in done), searched)
+        self._learn(sum(min(job.photos, len(v)) for job, v, _ in done),
+                    sum(e for _, _, e in done), searched if search is not None else None)
         if self.on_batch is not None:
             # Photos embedded now: a session's stored vectors are scored, not embedded.
             fresh = sum(min(job.photos, len(vecs)) for job, vecs, _ in done)
@@ -215,8 +219,10 @@ class ModelQueue:
             except Exception as e:  # noqa: BLE001 - the answers are already given
                 self.note(f"[queue] speed not recorded: {type(e).__name__}: {e}")
 
-    def _learn(self, photos: int, embedded: float, searched: float, alpha: float = 0.3) -> None:
+    def _learn(self, photos: int, embedded: float, searched: float | None,
+               alpha: float = 0.3) -> None:
         """Move the estimates toward what this batch took (so throttling shows at once)."""
         if photos:
             self.embed_seconds += alpha * (embedded / photos - self.embed_seconds)
-        self.search_seconds += alpha * (searched - self.search_seconds)
+        if searched is not None:
+            self.search_seconds += alpha * (searched - self.search_seconds)
