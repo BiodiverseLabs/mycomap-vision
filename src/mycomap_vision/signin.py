@@ -126,6 +126,11 @@ def feedback_read_path(method: str, path: str) -> bool:
 # (daily_scores.internal_payload).
 SELF_CHECKED = ("/api/identify-log/first", "/api/daily-scores/internal")
 
+# Tree identification for treebarkid.com (trees_api.py), open to anyone when it is turned on
+# (MV_TREES; unset, the paths are a 404). It has its own limits, and reads nothing about
+# MycoMap's records or anyone's account.
+TREES_API = "/api/trees/"
+
 
 # What identifying posts to, and a photo sent ahead of it (heldphotos.py).
 IDENTIFY_API = ("/api/identify", "/api/identify/observation", "/api/identify/photo",
@@ -341,6 +346,8 @@ class SigninConfig:
         # Checks its own caller (mycomap.org's server key, or a signed-in admin), so a
         # server-key call without a cookie reaches it.
         if path in SELF_CHECKED:
+            return False
+        if path.startswith(TREES_API):
             return False
         # The public dataset release's CC images (dataset_api.py), when Steve opens them.
         if self.dataset_public and method in ("GET", "HEAD") and path.startswith("/api/dataset/"):

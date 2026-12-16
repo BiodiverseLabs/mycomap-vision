@@ -48,6 +48,9 @@ class Job:
                                                     # None: only embed (a photo sent ahead)
     finish: Callable[[np.ndarray, np.ndarray], dict]  # (vectors, their sims rows) -> answer
     interactive: bool = True
+    # False: other work than a fungus identification (trees_api.py). Its time is left out of
+    # the measured seconds the wait estimates and the speed chart are made from.
+    measured: bool = True
     timer: object = None                            # apiv1.Timer, or None
     seq: int = 0
     arrived: float = 0.0
@@ -209,6 +212,8 @@ class ModelQueue:
                     job.timer.photos_embedded += min(job.photos, len(vecs))
                     job.timer.photos_reused += max(0, len(vecs) - job.photos)
                 job.future.set_result(answer)
+        if not done[0][0].measured:                 # one key, so the whole batch is
+            return
         self._learn(sum(min(job.photos, len(v)) for job, v, _ in done),
                     sum(e for _, _, e in done), searched if search is not None else None)
         if self.on_batch is not None:

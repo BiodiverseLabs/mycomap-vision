@@ -40,7 +40,7 @@ from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
                quotas as quota_rules, research_public, screentrial, servedbases, serving, sessions as session_store, sources,
-               speedlog, uploads,
+               speedlog, trees, trees_api, uploads,
                workqueue, yours)
 from .dates import real_date
 from .embed import CROP_VECTOR_SQL, apply_box
@@ -385,7 +385,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                where_looked: "Callable | None | bool" = True,
                excluded_looked: "Callable | None | bool" = True,
                excluded_unsealed: bool | None = None,
-               e17: "e17review.Settings | None | bool" = True) -> FastAPI:
+               e17: "e17review.Settings | None | bool" = True,
+               tree_identifier: "trees.TreeIdentifier | None | bool" = True) -> FastAPI:
     """`background` starts, when their settings are present, the photographers'-answers
     sync (MV_ORG_BASE_URL + MV_ORG_VISION_KEY, every MV_PERMISSIONS_SYNC_SECONDS,
     default 300) and the licence refresh (MV_LICENSE_REFRESH_HOURS, off by default).
@@ -467,7 +468,11 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     `e17`: the E17 blind review page (e17review.py) under /review/<token> and /api/e17/.
     True reads MV_E17_TOKEN_SHA256, MV_E17_REVIEWERS and MV_E17_DIR; tests pass Settings;
-    None or False: every e17 path is a 404, as it is whenever a setting is missing."""
+    None or False: every e17 path is a 404, as it is whenever a setting is missing.
+
+    `tree_identifier`: tree identification for treebarkid.com (trees_api.py, /api/trees/).
+    True serves the list in the package when MV_TREES=1 (off by default); tests pass one;
+    None or False: off."""
     app = FastAPI(title="MycoMap Vision", version="0.1")
     # The image tower as int8 ONNX (onnxtower.py, MV_EMBED_ONNX=1), where the release ships
     # it for the served weights; torch otherwise.
@@ -5070,6 +5075,32 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     # logs an answer or reads a record.
     if e17 is True:
         e17 = e17review.Settings.from_settings(manifest_path)
+    # Tree identification for treebarkid.com (trees_api.py): BioCLIP 2.5's frozen vector from
+    # the fine-tune already loaded for fungi.
+    if tree_identifier is True:
+        tree_identifier = None
+        if trees_api.enabled():
+            try:
+                tree_identifier = trees.TreeIdentifier.load()
+            except (OSError, ValueError, KeyError) as e:     # the fungus site still starts
+                note(f"[trees] not served: {type(e).__name__}: {e}")
+    if tree_identifier:
+        def tree_model():
+            """A served model that forks trees.BASE, a loaded one first. Call with gpu_lock
+            held. Never loads a model no fungus identification uses."""
+            on_base = sorted((b for b in ready_backbones() if readers.base(b) == trees.BASE),
+                             key=lambda b: (b not in backbones, b))
+            for name in on_base:
+                model = backbone_model(name)
+                if callable(getattr(model, "encode_base", None)):
+                    return model
+            raise trees_api.NoTreeVector(f"no served model is on {trees.BASE}")
+
+        trees_api.register(
+            app, model_queue=model_queue, base_model=tree_model, identifier=tree_identifier,
+            read_photo=lambda f: read_photo(f, uploads.kept_side(list(backbones.values()))),
+            note=note)
+
     e17review.register(app, settings=e17 or e17review.Settings(
         None, frozenset(), e17review.default_dir(manifest_path)), person=person, web_dist=web_dist)
 
