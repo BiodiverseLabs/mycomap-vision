@@ -145,6 +145,33 @@ def test_it_waits_behind_fungus_identifications_already_in_the_queue(client, mon
     assert [job.interactive for job in jobs] == [False]
 
 
+def test_a_fungus_identification_waits_for_one_tree_photo_at_most(client, monkeypatch):
+    queue, order = client.app.state.model_queue, []
+    run, waiting = queue.run, []
+
+    def fungus():
+        run(workqueue.Job(key="fungus", photos=1, embed=lambda: np.zeros((1, 2)),
+                          search=lambda v: v, finish=lambda v, s: order.append("fungus")))
+
+    def watch(job):
+        embed = job.embed
+
+        def embed_and_note():
+            order.append("tree")
+            if not waiting:                        # it arrives while the first photo is read
+                waiting.append(threading.Thread(target=fungus))
+                waiting[0].start()
+                while not queue.state()["queued_jobs"]:
+                    pass
+            return embed()
+        job.embed = embed_and_note
+        return run(job)
+    monkeypatch.setattr(queue, "run", watch)
+    assert ask(client, *[BEECH] * 3).status_code == 200
+    waiting[0].join(10)
+    assert order == ["tree", "fungus", "tree", "tree"]
+
+
 def test_its_time_does_not_count_as_a_fungus_identification_s(client):
     before = client.app.state.model_queue.state()
     ask(client, BEECH)

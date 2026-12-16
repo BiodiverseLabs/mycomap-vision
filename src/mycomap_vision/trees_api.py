@@ -5,8 +5,9 @@ fungus identification:
 
 - at most MAX_PHOTOS photos a request, MV_TREES_RATE requests per address (default 20 in
   600 s) and MV_TREES_DAILY for everyone together in a day (default 2000);
-- one request in the model queue at a time, at low priority, and refused (503) while
-  fungus identifications are keeping the model busy.
+- one photo in the model queue at a time, at low priority, so a fungus identification that
+  arrives waits for one tree photo at most; refused (503) while fungus identifications are
+  keeping the model busy.
 
 Nothing of a request is kept: not the photos, not where they were taken, not the answer.
 A photo's own location (EXIF) is never read into the answer; the caller may name a state or
@@ -141,21 +142,23 @@ def register(app: FastAPI, *, model_queue: "workqueue.ModelQueue",
                 raise refuse(429, "tree identification is full for today", wait)
             images = [read_photo(f)[0] for f in photos]
 
-            def embed():                             # the queue's worker holds the model lock
-                model = base_model()
-                prepare = getattr(model, "prepare", None) or (lambda im: im)
-                # One photo at a time, as Identify does: a photo always gets the same vector.
-                vectors = [model.encode_base([prepare(im)]) for im in images]
-                if any(v is None for v in vectors):
-                    raise NoTreeVector("the loaded model can't give its base vectors")
-                return np.concatenate([np.asarray(v, dtype=np.float32) for v in vectors])
+            def vector(image) -> np.ndarray:
+                def embed():                         # the queue's worker holds the model lock
+                    model = base_model()
+                    prepare = getattr(model, "prepare", None) or (lambda im: im)
+                    v = model.encode_base([prepare(image)])
+                    if v is None:
+                        raise NoTreeVector("the loaded model can't give its base vectors")
+                    return np.asarray(v, dtype=np.float32)
+
+                return model_queue.run(workqueue.Job(
+                    key=identifier, photos=1, embed=embed,
+                    search=None, finish=lambda v, _: v, interactive=False, measured=False))
 
             try:
-                return model_queue.run(workqueue.Job(
-                    key=identifier, photos=len(images), embed=embed,
-                    search=lambda v: np.zeros((len(v), 0), np.float32),
-                    finish=lambda v, _: identifier.identify(v, region), interactive=False,
-                    measured=False))
+                # A job a photo, the next one queued when the last is done: a fungus
+                # identification that arrives in between goes first.
+                return identifier.identify(np.concatenate([vector(im) for im in images]), region)
             except NoTreeVector as e:
                 note(f"[trees] not served: {e}")
                 raise HTTPException(503, "tree identification isn't available now") from e

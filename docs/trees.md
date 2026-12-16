@@ -92,7 +92,7 @@ What these numbers don't say:
 
 Open to anyone without an account, from the pages of the sites in `MV_TREES_ORIGINS`. Up to
 three photos a request; `MV_TREES_RATE` requests per address (20 in 10 minutes);
-`MV_TREES_DAILY` a day for everyone together (2,000). One tree request runs at a time, behind
+`MV_TREES_DAILY` a day for everyone together (2,000). One tree photo is read at a time, behind
 fungus identifications, and is refused with 503 while those keep the model busy.
 
 Nothing is kept: not the photos, not the state, not the answer. A location stored in a photo
