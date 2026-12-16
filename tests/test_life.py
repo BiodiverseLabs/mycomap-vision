@@ -141,10 +141,10 @@ def test_a_sure_species_is_said_after_its_genus():
         "Likely genus Taxon 110. Likely species Taxon 11 (a beetle).")
 
 
-def test_a_genus_it_can_t_be_sure_of_is_only_possible():
+def test_a_genus_it_can_t_be_sure_of_says_so():
     out = identifier().identify(photo(n3=1.0)[None])            # a slime mold: family at most
     assert out["likely_genus"]["inat_taxon_id"] == 210 and out["likely_genus"]["sure"] is False
-    assert out["summary"] == "Possibly genus Taxon 210. Sure only of the family: Taxon 2100."
+    assert out["summary"] == "Likely genus Taxon 210, not certain. Sure only of the family: Taxon 2100."
 
 
 # --- iNaturalist's second opinion ---------------------------------------------------------------

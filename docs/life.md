@@ -99,6 +99,9 @@ Measured 2026-12-16 on iNaturalist photos from the United States and Canada, wit
 | spiders | 60% | 83% | 72% |
 | other animals | 66% | 86% | 73% |
 
+The likely genus was right for 87 of 100 of 1,500 photos kept for choosing the settings, 89 with
+the state; where it was marked `sure`, for 98. Where it was not, for about 70.
+
 What these numbers don't say:
 
 - The list holds only species recorded in the United States or Canada. A photo from elsewhere

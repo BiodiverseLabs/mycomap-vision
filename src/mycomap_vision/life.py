@@ -239,7 +239,7 @@ def summary(answer: dict | None, genus: dict | None) -> str:
     """The answer in a sentence: the genus first."""
     said = []
     if genus:
-        said.append(f"{'Likely' if genus['sure'] else 'Possibly'} genus {called(genus)}.")
+        said.append(f"Likely genus {called(genus)}{'' if genus['sure'] else ', not certain'}.")
     if answer and answer["rank"] == "species":
         said.append(f"Likely species {called(answer)}.")
     elif answer and answer["rank"] != "genus":
