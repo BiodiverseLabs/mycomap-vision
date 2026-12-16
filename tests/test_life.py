@@ -225,11 +225,20 @@ def make(conn, tmp_path, monkeypatch, loader=OnBase, life_identifier="stub",
         life_identifier=identifier() if life_identifier == "stub" else life_identifier, **kw))
 
 
-APP, DEVELOPER, ORG = (bearer(app_token()), bearer(DEV_KEY), {"X-API-Key": SERVER_KEY})
+def APP():
+    """An app token lasts a minute: made for each request, not once for the file."""
+    return bearer(app_token())
+
+
+def MEMBER():
+    return bearer(app_token(uid="member-7"))
+
+
+DEVELOPER, ORG = bearer(DEV_KEY), {"X-API-Key": SERVER_KEY}
 
 
 def ask(client, *reds, headers=DEVELOPER, path=life_api.PATH, **fields):
-    return client.post(path, headers=headers, data=fields,
+    return client.post(path, headers=headers() if callable(headers) else headers, data=fields,
                        files=[("photos", (f"{r}.png", png(r), "image/png")) for r in reds])
 
 
@@ -335,7 +344,6 @@ class FakeInat:
         return self.answer
 
 
-MEMBER = bearer(app_token(uid="member-7"))
 SAYS_11 = inat(("Taxon 11", "species", 82.0), ("Taxon 110", "genus", 91.0))
 SAYS_ELSE = inat(("Taxon 77", "species", 82.0))
 
