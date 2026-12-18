@@ -1,7 +1,6 @@
-import { useEffect, useMemo } from "react";
-import html from "./whereItFits/page.html?raw";
-import "./whereItFits/page.css";
-import { WHERE_IT_FITS_TITLE, withImageUrls } from "@/lib/whereItFits";
+import { useEffect } from "react";
+import { WHERE_IT_FITS_TITLE } from "@/lib/whereItFits";
+import { WhereItFits } from "./whereItFits/Body";
 import att222661230 from "./whereItFits/att-222661230.jpg";
 import att23872818 from "./whereItFits/att-23872818.jpg";
 import att554818809 from "./whereItFits/att-554818809.jpg";
@@ -23,14 +22,13 @@ const URLS: Record<string, string> = {
   "feat-lycoperdon.jpg": featLycoperdon,
 };
 
-/** Where Vision fits. The page is a fixed fragment written for it (no outside or user text),
- *  so it is set as HTML; lib/whereItFits.test.ts checks what it may carry. */
+/** Where Vision fits: the page with its built image addresses (Body takes them as a prop, so
+ *  tests render it without a bundler). */
 export function WhereItFitsPage() {
-  const page = useMemo(() => withImageUrls(html, URLS), []);
   useEffect(() => {
     const before = document.title;
     document.title = WHERE_IT_FITS_TITLE;
     return () => { document.title = before; };
   }, []);
-  return <div className="wvf" dangerouslySetInnerHTML={{ __html: page }} />;
+  return <WhereItFits urls={URLS} />;
 }
