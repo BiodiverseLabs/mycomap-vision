@@ -37,6 +37,7 @@ test("every image the page shows ships beside it, and nothing unshown does", () 
 test("a photo with no built address is left out, never shown as a broken image", () => {
   const html = page({ "feat-boletus.jpg": "img/feat-boletus.jpg" });
   assert.deepEqual(pageImages(html), ["feat-boletus.jpg"]);
+  assert.equal(html.match(/<img\b/g)?.length, 1, "one image, no empty frames");
   assert.doesNotMatch(html, /src=""/);
 });
 
