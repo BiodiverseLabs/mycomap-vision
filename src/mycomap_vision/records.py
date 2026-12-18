@@ -98,7 +98,13 @@ def parse_validation_date(s: str | None) -> str | None:
 #   boolean; Steve, 2026-11-04). Vision only confirmed the genus, so the record is a record of the
 #   genus here, whatever species .org holds it under: its label is the one word, which every
 #   reader of the label already treats as genus rank (taxonomy.labels_for). names_json keeps the
-#   name .org gave. Read leniently like HELD_BY_VISION_FIELD; missing is 0.
+#   name .org gave. Read leniently like HELD_BY_VISION_FIELD; missing is 0. .org sends it true
+#   when every validation of the record is its automatic DNA + Vision rule, no person confirming,
+#   with Vision's agreement at genus or within its top list, not at the species. The flag is read
+#   afresh every export and night: a record stored under the species is renamed to the genus
+#   (save_records' and nightly.changes' ordinary rename), and back once the flag drops. The
+#   paired daily scores then judge it at genus and family only (daily_scores.judge_lists; such a
+#   record is Vision-assisted, so in that group, never the primary).
 # FIRST_GREEN_FIELD: the moment (UTC, ISO 8601) the record first turned green, when the feed
 #   gives one. Without it only the day (validation_date_N) is known. Also provisional.
 # ROUTE_METHOD_FIELD, ROUTE_RULES_FIELD, VISION_ROLES_FIELD, VISION_CALLED_FIELD: how the record's

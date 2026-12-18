@@ -5,7 +5,9 @@ server asks mycomap.org for every green record (GET /api/vision/green-records, t
 key in permissions.org_key()), compares the answer with what it serves, and then:
 
     records no longer green      leave the reference set that night
-    records renamed on .org      carry their new name that night
+    records renamed on .org      carry their new name that night (so does one whose
+                                 feed row starts or stops saying vision_genus_only:
+                                 its label becomes the genus, or the species again)
     records new to the list      iNat details -> photos -> one vector per photo,
                                  embedded on the box's CPU with the served model,
                                  then they join the reference set

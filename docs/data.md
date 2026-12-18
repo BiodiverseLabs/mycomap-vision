@@ -70,6 +70,22 @@ at species. It counts at genus when the word is a genus (iNat says so, or, when 
 can't, the genus column agrees) and at family. A record left with no label at family,
 genus or species ("Fungi", "Agaricales", "Unknown") is left out.
 
+A record that turned green on mycomap.org only because MycoMap Vision matched the
+DNA's genus, with no person confirming the species, is a genus record here (Steve,
+2026-11-04). mycomap.org's green feed (`GET /api/vision/green-records`) marks it with
+`vision_genus_only: true` (every validation of the record is .org's automatic DNA +
+Vision rule, not confirmed by a person, and Vision agreed at genus or within its top
+list, not at the species). Its label is then the one-word genus (`records.scientific_name`
+and `genus`; `species` and `infraspecies` are empty), so, like any one-word name, it
+counts at genus and family and never at species: no species class, never a species
+reference in live answers, never scored at species. `names_json` keeps the name
+mycomap.org holds it under, and `records.vision_genus_only` is 1. Two species of one
+genus on such a record are no label conflict. The flag is read on every export and
+every night: a record stored under its species is renamed to its genus at the next
+nightly, and back to the species once the flag drops (a person confirmed it). A feed
+without the field changes nothing. Frozen dataset releases keep the labels they were
+built with.
+
 Records whose DNA name belongs to a yeast or parasite living on the fungus in the
 photo ("guests") are handled by `guests.py` (`mv guests` lists them).
 
