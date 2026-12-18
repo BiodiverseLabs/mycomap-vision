@@ -93,7 +93,8 @@ set so that a species named is right about 9 times in 10 and a higher rank 95 ti
 
 ## How often it is right
 
-Measured 2026-12-16 on iNaturalist photos from the United States and Canada, with this list:
+Measured 2026-12-16 on iNaturalist photos from the United States and Canada, with this list
+(method: [ecology-names-test.md](ecology-names-test.md); code: `tools/ecology_names`):
 
 | | First name right | Right one in the five | First name right, with the state |
 | --- | --- | --- | --- |

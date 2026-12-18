@@ -1,8 +1,8 @@
 # Ecology name test: method
 
 How well does stock BioCLIP 2.5 name any kind of life when a photo is compared with a very long
-list of names? This note is the method. The results are not in this repo; they went to the
-project owner in a separate report. The code is `tools/ecology_names/`, its rules are held by
+list of names? This note is the method. The headline figures are in [life.md](life.md) ("How
+often it is right"); the full tables are not in this repo. The code is `tools/ecology_names/`, its rules are held by
 `tests/test_ecology_names.py`, and everything downloaded or made is under
 `data/ecology-names/` (git-ignored; `ECOLOGY_NAMES_DIR` moves it).
 
