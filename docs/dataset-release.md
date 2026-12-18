@@ -77,7 +77,7 @@ existing id; `verify` recomputes everything and fails on any difference.
 |---|---|
 | `record_key` | manifest key: the iNat id for iNat, `mo:<n>` for MO (sources.record_key) |
 | `source`, `source_id`, `org_source` | from `records` after migration `record-sources-v1` (feat/record-sources-mo); a build refuses a manifest without that migration |
-| `org_name` | `.org` `observations.scientific_name` at the snapshot |
+| `org_name` | `.org` `observations.scientific_name` at the snapshot; for a record green by a genus-only Vision match (`records.vision_genus_only`, docs/data.md) the genus the manifest labels it with |
 | `mycobank_number` | the number `.org` holds for that name (null until the export carries it) |
 | `label` | the training label: `org_name` after the spelling merges (names.manifest_labels) |
 | `label_rank`, `species`, `genus`, `family` | the unit scored (taxonomy.labels_for; one-word names count at genus/family only) |
