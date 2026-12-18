@@ -261,6 +261,41 @@ def test_genus_can_be_right_when_species_is_wrong(conn, store):
     assert (day["species"]["right"], day["genus"]["right"]) == (0, 1)
 
 
+def test_a_genus_only_vision_match_is_scored_at_genus_rank_only_in_the_vision_assisted_group(
+        conn, store):
+    # Steve, 2026-11-04: green because Vision matched the DNA's genus alone, no person confirming
+    # (.org's vision_genus_only): the record's label is the genus, so it has no species truth.
+    feed = [{"source": "iNaturalist", "observation_id": n, "scientific_name": name,
+             "genus": "Hebeloma", "species": name, "family": "F", "continent": "North America",
+             "validation_status_1": "yes", "validation_date_1": "11/23/2026", **flags}
+            for n, name, flags in (
+                ("41", "Hebeloma alpinicola", {"validated_with_vision": True,
+                                               "vision_genus_only": True}),
+                ("42", "Hebeloma velatum", {}))]
+    save_records(conn, build_records(feed, "2026-12-01T03:00:00+00:00"))
+
+    def answer(model, recs):
+        return {r["observation_id"]: ranked(["Hebeloma alpinicola", "Hebeloma velatum"],
+                                            ["Hebeloma"], ["F"]) for r in recs}
+    out = ds.score_pending(store, conn, [V2], answer, frozenset(), companion=V1C)
+    assert out["v2"]["scored"] == 2
+    assert out["v2"]["groups"] == {"vision_assisted": 1, "route_unknown": 1}
+    got = {(r["record_key"], r["model_id"]): r for r in rows(store, None)}
+    for model_id in ("v1", "v2"):
+        gen = got[("41", model_id)]
+        assert gen["outcome"] == ds.SCORED and gen["route_group"] == "vision_assisted"
+        assert (gen["truth_species"], gen["sp_pos"], gen["species_depth_at_cut"]) == (None,) * 3
+        assert (gen["truth_genus"], gen["ge_pos"], gen["truth_family"], gen["fa_pos"]) == (
+            "Hebeloma", 0, "F", 0)
+        sp = got[("42", model_id)]
+        assert (sp["truth_species"], sp["sp_pos"], sp["ge_pos"]) == ("Hebeloma velatum", 1, 0)
+    # The genus-only record counts at genus and family, never in the species rate.
+    rep = ds.report(store, V2, frozenset())
+    day = rep["days"][-1]
+    assert (day["species"]["n"], day["genus"]["n"], day["family"]["n"]) == (1, 2, 2)
+    assert (day["species"]["right"], day["genus"]["right"]) == (0, 2)
+
+
 # --- the held records ----------------------------------------------------------------------
 
 def test_held_records_are_never_scored_and_never_counted(conn, store, tmp_path):

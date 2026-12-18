@@ -137,6 +137,65 @@ def test_a_record_already_stored_under_the_species_comes_back_as_a_rename(conn):
     assert conn.execute("select scientific_name from records").fetchone()[0] == "Hebeloma"
 
 
+def test_a_genus_only_record_returns_to_its_species_once_the_flag_drops(conn):
+    # A person confirmed the species on .org: the feed stops saying vision_genus_only.
+    stored = row("1", "Hebeloma alpinicola", genus="Hebeloma", species="Hebeloma alpinicola",
+                 validated_with_vision=True)
+    save_records(conn, build_records([{**stored, "vision_genus_only": True}], "t"))
+    out = save_records(conn, build_records([stored], "t2"))
+    assert out["renamed"] == 1 and out["removed"] == 0 and out["new"] == 0
+    got = conn.execute("select scientific_name, genus, species, vision_genus_only from records"
+                       ).fetchone()
+    assert tuple(got) == ("Hebeloma alpinicola", "Hebeloma", "Hebeloma alpinicola", 0)
+
+
+def test_the_genus_only_flag_is_read_leniently_and_missing_is_not_genus_only():
+    recs = {r["observation_id"]: r for r in build_records(
+        [row("1", "Hebeloma alpinicola", vision_genus_only="true"),
+         row("2", "Hebeloma alpinicola", vision_genus_only=1),
+         row("3", "Hebeloma alpinicola", vision_genus_only="false"),
+         row("4", "Hebeloma alpinicola")], "t")}
+    assert {k: (r["scientific_name"], r["vision_genus_only"]) for k, r in recs.items()} == {
+        "1": ("Hebeloma", 1), "2": ("Hebeloma", 1),
+        "3": ("Hebeloma alpinicola", 0), "4": ("Hebeloma alpinicola", 0)}
+
+
+def test_the_manifest_migration_adds_the_genus_only_column_to_an_existing_database(tmp_path):
+    import re
+    import sqlite3
+    from mycomap_vision import manifest
+    # A manifest made before the column: today's schema without its line.
+    before = re.sub(r",(\s*--[^\n]*)?\n\s*vision_genus_only [^\n]*\n", r"\1\n", manifest.SCHEMA)
+    assert "vision_genus_only" not in before and before != manifest.SCHEMA
+    path = tmp_path / "old.sqlite"
+    c = sqlite3.connect(path)
+    c.executescript(before)
+    c.execute("insert into records (observation_id, source, scientific_name, north_america, "
+              "exported_at) values ('1', 'inat', 'Hebeloma alpinicola', 1, 't')")
+    c.commit()
+    assert "vision_genus_only" not in {r[1] for r in c.execute("pragma table_info(records)")}
+    c.close()
+    c = manifest.connect(path)
+    try:
+        cols = {r[1] for r in c.execute("pragma table_info(records)")}
+        assert "vision_genus_only" in cols
+        assert c.execute("select vision_genus_only from records").fetchone()[0] == 0
+        out = save_records(c, build_records([row("1", "Hebeloma alpinicola",
+                                                 vision_genus_only=True)], "t2"))
+        assert out["renamed"] == 1
+        assert tuple(c.execute("select scientific_name, vision_genus_only from records"
+                               ).fetchone()) == ("Hebeloma", 1)
+    finally:
+        c.close()
+
+
+def test_a_record_built_by_older_code_without_the_genus_only_flag_is_saved_as_species(conn):
+    [rec] = build_records([row("1", "Hebeloma alpinicola")], "t")
+    del rec["vision_genus_only"]
+    save_records(conn, [rec])
+    assert conn.execute("select vision_genus_only from records").fetchone()[0] == 0
+
+
 # --- held_by_vision (.org's green feed, VISION_FIELDS; for the paper) ---------------------------
 
 def test_a_record_held_for_a_person_because_vision_named_another_genus_is_marked(conn):

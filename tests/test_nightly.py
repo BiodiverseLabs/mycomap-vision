@@ -333,6 +333,64 @@ def test_a_rename_alone_rebuilds_the_index(box):
     assert top_species(client, 12) == "B new"
 
 
+# --- vision_genus_only (Steve, 2026-11-04): green because Vision matched the DNA's genus alone --
+
+def genus_only(rows, name):
+    """The feed rows of `name` as .org sends them once its DNA + Vision rule matched the genus
+    only, no person confirming."""
+    return [dict(r, validated_with_vision=True, vision_genus_only=True)
+            if r["scientific_name"] == name else r for r in rows]
+
+
+def records_of(path, name_like):
+    c = sqlite3.connect(path)
+    try:
+        return c.execute("select observation_id, scientific_name, genus, species, "
+                         "vision_genus_only, names_json from records where names_json like ? "
+                         "order by observation_id", (f"%{name_like}%",)).fetchall()
+    finally:
+        c.close()
+
+
+def test_a_night_renames_records_stored_under_the_species_to_their_genus_and_back(box):
+    layer = nightly.prepare(box, **QUIET)
+    report = night(layer, genus_only(seed_rows(), "B y"))
+    # The release holds the four B y records under the species: an ordinary rename.
+    assert report["ok"] and report["changed"]
+    assert report["records"] == {"before": 8, "after": 8, "new": 0, "removed": 0, "renamed": 4}
+    got = records_of(layer.manifest, "B y")
+    assert [g[1:5] for g in got] == [("B", "B", None, 1)] * 4
+    assert {g[5] for g in got} == {'["B y"]'}                  # .org's name kept beside it
+    assert {n for o, n in names_in(layer.manifest).items() if o in ("100", "101")} == {"A x"}
+    # A person confirms the species on .org: the flag drops and the next night names it again.
+    report = night(layer, seed_rows())
+    assert report["records"]["renamed"] == 4
+    assert [g[1:5] for g in records_of(layer.manifest, "B y")] == [("B y", "B", None, 0)] * 4
+
+
+def test_a_genus_only_record_no_longer_votes_for_its_species_on_the_site(box):
+    # Real names: a one-letter word is no genus to taxonomy.labels_for.
+    named = [dict(r, scientific_name="Boletus edulis", genus="Boletus")
+             if r["scientific_name"] == "B y" else r for r in seed_rows()]
+    feed = {"rows": named}
+    layer = nightly.prepare(box, **QUIET)
+    client = TestClient(create_app(
+        layer.manifest, box / "releases" / RID / "embeddings",
+        backbone_loader=lambda name: Const(name), limits=open_limits(), background=False,
+        layer=layer, nightly_fetch=lambda: (feed["rows"], "2026-10-08T07:00:00.000Z"),
+        nightly_steps=FakeOutside({}).steps(), note=lambda s: None))
+    client.app.state.run_nightly()
+    assert top_species(client, 12) == "Boletus edulis"
+    feed["rows"] = genus_only(named, "Boletus edulis")
+    report = client.app.state.run_nightly()
+    assert report["ok"] and report["records"]["renamed"] == 4
+    res = post_photos(client, [12], "m1/nearest")
+    assert res.status_code == 200
+    ranks = res.json()["results"][0]["ranks"]
+    assert "Boletus edulis" not in [c["name"] for c in ranks["species"]]
+    assert ranks["genus"][0]["name"] == "Boletus"
+
+
 def test_without_the_nightly_update_the_server_has_no_nightly_job(box):
     client = TestClient(create_app(box / "releases" / RID / "manifest.sqlite",
                                    box / "releases" / RID / "embeddings",
