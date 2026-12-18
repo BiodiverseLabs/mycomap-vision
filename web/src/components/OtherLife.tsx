@@ -111,7 +111,7 @@ export function EcologyNotes({ photos }: { photos: PhotoResult[] }) {
       <ul className="mt-1 space-y-0.5">
         {photos.map((p) => <li key={p.photo} data-testid={`text-ecology-${p.photo}`}>{ecologyLine(p)}</li>)}
       </ul>
-      <p className="mt-1 text-xs text-[#4a5a66]">From BioCLIP 2.5's general names of life, not MycoMap Vision; about 1 in 10 is wrong.</p>
+      <p className="mt-1 text-xs text-[#4a5a66]">From a general model of living things, not MycoMap Vision; about 1 in 10 is wrong.</p>
     </div>
   );
 }

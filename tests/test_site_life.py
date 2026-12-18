@@ -223,7 +223,7 @@ def test_each_cell_takes_the_state_most_of_its_records_name():
     places = site_life.build_places([(39.7, -86.2, "Indiana"), (39.8, -86.1, "Indiana"),
                                      (39.9, -86.3, "Ohio"), (43.7, -79.4, "ON"),
                                      (40.0, -86.0, "Atlantis"), (None, -86.0, "Indiana")],
-                                    REGIONS, reach=0)
+                                    REGIONS, step=0.5, reach=0)
     assert places.at(39.75, -86.15) == "IN"
     assert places.at(43.6, -79.3) == "ON", "a code is read as well as a name"
     assert places.at(10.0, -86.0) is None and places.at(None, None) is None
@@ -231,7 +231,7 @@ def test_each_cell_takes_the_state_most_of_its_records_name():
 
 def test_an_empty_cell_borrows_its_nearest_state_within_reach_never_round_the_edge():
     places = site_life.build_places([(39.7, -86.2, "Indiana"), (15.1, -50.6, "Ohio")], REGIONS,
-                                    reach=2)
+                                    step=0.5, reach=2)
     assert places.at(39.7, -85.4) == "IN", "two cells east"
     assert places.at(39.7, -84.4) is None, "beyond reach"
     assert places.at(15.1, -169.9) is None, "the grid's far edge is not next to its near one"
@@ -321,3 +321,21 @@ def test_a_failing_name_list_leaves_the_fungus_answer_as_it_is(conn, tmp_path, m
     r = upload(client, BEETLE)
     assert "other_life" not in r and r["gate"]["verdict"] == "not_fungus"
     assert any("[site-life] not added" in n for n in client.notes)
+
+
+def test_the_places_command_builds_the_grid_from_us_and_canadian_records(conn, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mycomap_vision import cli
+    rows = [("1", 39.7, -86.2, "Indiana", "US"), ("2", 43.7, -79.4, "Ontario", "CA"),
+            ("3", 19.4, -99.1, "Indiana", "MX"), ("4", None, None, "Indiana", "US")]
+    conn.executemany("INSERT INTO records (observation_id, source, latitude, longitude, state, "
+                     "country, north_america, exported_at) VALUES (?, 'inat', ?, ?, ?, ?, 1, 'x')",
+                     rows)
+    names = identifier()
+    names.regions = {"IN": "Indiana", "ON": "Ontario"}
+    monkeypatch.setattr(life.LifeIdentifier, "load", staticmethod(lambda folder: names))
+    cli.cmd_life(conn, SimpleNamespace(action="places", folder=str(tmp_path)))
+    got = site_life.Places.load(tmp_path / site_life.PLACES)
+    assert got.at(39.7, -86.2) == "IN" and got.at(43.7, -79.4) == "ON"
+    assert got.at(19.4, -99.1) is None, "only US and Canadian records place a state"

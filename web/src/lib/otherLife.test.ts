@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { FindGate, OtherLife, PhotoResult } from "./api";
 import { gateBanner, WHAT_NEXT, whatNext } from "./gate";
 import {
-  called, ecologyLine, ecologyPhotos, ecologyShort, kindLabel, LIFE_NEXT, LIFE_TITLE, lifeHint, lifeInat,
+  called, ecologyLine, ecologyPhotos, ecologyShort, kindLabel, LIFE_FOOTNOTE, LIFE_NEXT, LIFE_TITLE, lifeHint, lifeInat,
   lifeInatLine, lifeOthers, lifeSpecies, lifeSureAbove, otherLifeShown, recordsNote,
 } from "./otherLife";
 
@@ -154,4 +154,11 @@ test("only the photos with a note are listed, and none for a find with no fungus
   const per_photo = [photo(0), photo(1), photo(2, BEECH)];
   assert.deepEqual(ecologyPhotos({ per_photo, gate: gate("fungus") }).map((p) => p.photo), [2]);
   assert.deepEqual(ecologyPhotos({ per_photo, gate: gate("not_fungus") }), []);
+});
+
+test("the general answer's own words never name the model underneath", async () => {
+  const { readFileSync } = await import("node:fs");
+  const text = [LIFE_TITLE, LIFE_FOOTNOTE, JSON.stringify(LIFE_NEXT),
+                readFileSync(new URL("../components/OtherLife.tsx", import.meta.url), "utf-8")].join("\n");
+  assert.doesNotMatch(text, /bioclip|fine-?tun/i);
 });

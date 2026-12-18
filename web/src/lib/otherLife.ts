@@ -12,7 +12,7 @@ export const LIFE_TITLE = "Not a fungus? Likely genus";
 
 /** The footnote under the general answer. */
 export const LIFE_FOOTNOTE =
-  "From BioCLIP 2.5, a public model of all living things, not MycoMap's DNA-trained model. No " +
+  "From a public model of all living things, not MycoMap's DNA-trained model. No " +
   "chance is stated: about 1 species in 10 it names is wrong. US and Canada species only.";
 
 const genusOf = (name: string) => name.trim().split(/\s+/)[0].toLowerCase();

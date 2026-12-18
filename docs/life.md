@@ -129,3 +129,32 @@ mv life show OUT
 `MV_LIFE_DIR=OUT` then turns the route on at the next restart. The folder holds names and counts
 of records by state: no photo, person or place. A folder of another format is refused at
 startup, with a line in the log, and the fungus site still starts.
+
+## On the website
+
+With `MV_SITE_LIFE=1` as well (site_life.py; Steve, 2026-12-17), the website's own Identify
+answers finds that aren't fungi from the same list. Off, the page is as before. The developer
+API is unchanged either way: `POST /api/v1/identify` keeps pointing to `/identify/life`.
+
+- **When:** a find where no photo shows a fungus, or one looks like a slime mould, gets
+  `other_life` (`answer`, `likely_genus`, `suggestions`, `summary`, `region`), shown under the
+  amber notice as "Not a fungus? Likely genus". Signed-out visitors see it too.
+- **Ecology note:** in a fungus find, a photo left out as no fungus, or tagged a habitat photo,
+  gets `ecology` when the list is sure of its genus and the genus isn't a fungus ("Photo 3 looks
+  like Fagus (beeches), likely American beech"). Notes on what a fungus grows on, read from the
+  mushroom photo itself, were measured and set aside (Steve, 2026-12-18).
+- **No second model run:** v2's own pass already gives each photo's BioCLIP 2.5 vector, so
+  only the comparison with the list is added (`life_ms` in the timing). v1 answers, and shared
+  links kept from v1, get nothing.
+- **Failure:** any error leaves the fungus answer as it is, with `[site-life] not added` in the
+  log.
+- **State or province:** names are re-ranked by the place given only if the folder holds
+  `places.npz`, a grid of 0.05° cells (~5 km) holding the state most reference records in the
+  cell name, spread up to 80 cells into empty ones. It is made from the manifest's records:
+  coordinates and state names only.
+
+  ```bash
+  mv life places OUT        # writes OUT/places.npz, about 32 KB
+  ```
+
+  Spot checks on 19 cities: 18 right; Windsor, Ontario reads as Michigan.

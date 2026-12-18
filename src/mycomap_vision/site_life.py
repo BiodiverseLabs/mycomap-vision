@@ -30,8 +30,8 @@ from . import config, life
 
 SWITCH = "MV_SITE_LIFE"
 PLACES = "places.npz"
-STEP = 0.5                  # degrees a grid cell
-REACH = 3                   # cells an empty one borrows its nearest neighbour from (~150 km)
+STEP = 0.05                 # degrees a grid cell (~5 km); half-degree cells put border cities wrong
+REACH = 80                  # cells an empty one may borrow its nearest state from (~400 km)
 ECOLOGY_TYPES = ("habitat", "not_fungus")   # photo-type tags that may show the host or setting
 LIFE_KEYS = ("answer", "likely_genus", "suggestions", "summary", "region")
 
