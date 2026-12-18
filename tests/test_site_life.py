@@ -84,7 +84,8 @@ class Tagger(PhotoTagger):
         return np.asarray(out)
 
 
-def make(conn, tmp_path, monkeypatch, *, on=True, ident="stub", places=None, tagger=None):
+def make(conn, tmp_path, monkeypatch, *, on=True, ident="stub", places=None, tagger=None,
+         run_store=None):
     if on:
         monkeypatch.setenv(site_life.SWITCH, "1")
     else:
@@ -105,7 +106,7 @@ def make(conn, tmp_path, monkeypatch, *, on=True, ident="stub", places=None, tag
         tmp_path / "manifest.sqlite", tmp_path / "emb", backbone_loader=lambda n: OnBase(n),
         limits=open_limits(), background=False, server_key=SERVER_KEY, api_v1=True,
         app_tokens=apiv1.AppTokens(PUBLIC_KEY, HERE), introspect=FakeOrg(),
-        fungus_gate=Gate(), photo_tagger=tagger, note=notes.append,
+        fungus_gate=Gate(), photo_tagger=tagger, note=notes.append, run_store=run_store,
         life_identifier=identifier() if ident == "stub" else ident))
     client.notes = notes
     return client
@@ -359,3 +360,20 @@ def test_the_names_are_compared_after_the_model_is_free_not_while_others_wait(
     monkeypatch.setattr(site_life.SiteLife, "add", spy)
     r = upload(make(conn, tmp_path, monkeypatch), BEETLE)
     assert r["other_life"] and queues and held == [False]
+
+
+def test_a_shared_link_shows_the_general_answer_and_the_ecology_note_again(
+        conn, tmp_path, monkeypatch):
+    from mycomap_vision import runs
+    store = runs.RunStore(runs.DirObjects(tmp_path / "bucket"), write=lambda job: job(),
+                          note=lambda s: None, index=runs.OwnerIndex(tmp_path / "runs.sqlite"))
+    client = make(conn, tmp_path, monkeypatch, run_store=store)
+    files = [("photos", (f"p{i}.png", png(r), "image/png")) for i, r in enumerate([BEETLE])]
+    first = client.post("/api/identify", files=files, data={"models": "m1/nearest"}).json()
+    kept = client.get(f"/api/runs/{first['run']['id']}").json()["results"][0]
+    assert kept["other_life"] == first["results"][0]["other_life"]
+    files = [("photos", (f"p{i}.png", png(r), "image/png")) for i, r in enumerate([MUSHROOM, BEETLE])]
+    first = client.post("/api/identify", files=files, data={"models": "m1/nearest"}).json()
+    kept = client.get(f"/api/runs/{first['run']['id']}").json()["results"][0]
+    by = {ph["photo"]: ph for ph in kept["per_photo"]}
+    assert by[1]["ecology"]["genus"]["name"] == "Taxon 110"
