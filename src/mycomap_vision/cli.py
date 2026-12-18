@@ -1097,6 +1097,18 @@ def cmd_life(conn, args) -> None:
         print(life.build(Path(args.measured), Path(args.folder), args.list))
         return
     identifier = life.LifeIdentifier.load(Path(args.folder))
+    if args.action == "places":
+        # The website's state or province for a place (site_life.py), from the reference
+        # records' own states: points and state names only, nothing about anyone.
+        from . import site_life
+        points = conn.execute(
+            "SELECT latitude, longitude, state FROM records WHERE latitude IS NOT NULL "
+            "AND longitude IS NOT NULL AND state IS NOT NULL AND country IN ('US', 'CA')")
+        places = site_life.build_places(points, identifier.regions)
+        places.save(Path(args.folder) / site_life.PLACES)
+        print(f"{site_life.PLACES}: {int((places.grid > 0).sum()):,} cells of "
+              f"{places.grid.size:,} have a state or province")
+        return
     print({**identifier.card, "states and provinces": len(identifier.regions)})
 
 
@@ -2876,7 +2888,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("life", help="names for anything living (life.py): make the folder "
                        "MV_LIFE_DIR names, or show one")
-    p.add_argument("action", choices=["build", "show"])
+    p.add_argument("action", choices=["build", "show", "places"],
+                   help="places: the website's state or province grid from the reference "
+                        "records (site_life.py), into the folder")
     p.add_argument("folder")
     p.add_argument("--measured", help="build: data/ecology-names, the measurement's own folder")
     p.add_argument("--list", choices=["here", "full"], default="here",

@@ -1,12 +1,18 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, ExternalLink, Loader2, X } from "lucide-react";
-import { api, inatApi } from "@/lib/api";
+import { api, inatApi, type OtherLife } from "@/lib/api";
+import { lifeInat } from "@/lib/otherLife";
+import { LifeInatSection } from "@/components/OtherLife";
 import { CONNECT_TEXT, connectDismissed, connectNote, dismissConnect, fullRows, GIVE_UP_MS, INAT_CONNECT_URL, inatQuiet, inatState,
          pollInterval, settledView, topRows, type InatConnect, type InatQuiet, type InatView } from "@/lib/inatSuggestions";
 
 /** The name at the top of Vision's answer, which iNaturalist agrees with or not. */
 export const VisionHeadline = createContext<{ name: string; rank: string } | null>(null);
+
+/** The general names of life given for a find with no fungus (otherLife.ts): iNaturalist is
+ *  compared with them instead. */
+export const LifeAnswer = createContext<OtherLife | null>(null);
 
 const italic = (rank: string) => (rank === "species" || rank === "genus" ? "sci" : "");
 
@@ -65,7 +71,12 @@ export function InatSuggestions({ initial, visionFailed = false }: {
 const STRIP = "border-b border-[#A87146]/10 px-4 py-4 sm:px-6";
 
 export function InatSecondOpinion({ view }: { view: Extract<InatView, { lines: unknown }> }) {
+  const life = useContext(LifeAnswer);
   const quiet = inatQuiet(view, useContext(VisionHeadline));
+  if (life) {
+    const i = lifeInat(view, life);
+    return i ? <LifeInatSection i={i} /> : null;
+  }
   const named = view.not_fungus?.named;
   if (!view.not_fungus && view.lines.length === 0) {
     return (

@@ -147,6 +147,35 @@ export interface PhotoResult {
   gate?: PhotoGate;
   /** Missing when the server tags no photos. */
   photo_type?: PhotoType | null;
+  /** In a fungus find, a photo left out as no fungus (the host tree, the moss) that the general
+   *  names of life are sure of (life.py); missing otherwise. */
+  ecology?: EcologyNote | null;
+}
+
+/** A name from the general names of life (life.py): BioCLIP 2.5, never MycoMap Vision. */
+export interface LifeName {
+  name: string;
+  common_name: string | null;
+  inat_taxon_id?: number | null;
+  kind?: string;
+}
+
+/** What the general names of life make of a find with no fungus in it (otherLife.ts). */
+export interface OtherLife {
+  /** The finest rank the photos support, or null. */
+  answer: (LifeName & { rank: string }) | null;
+  likely_genus: (LifeName & { sure: boolean }) | null;
+  suggestions: (LifeName & { recorded_there: boolean | null })[];
+  summary: string;
+  /** The state or province the names were ranked for, or null. */
+  region: string | null;
+}
+
+/** One photo's Ecology note: the genus the general names are sure of, and the species when sure. */
+export interface EcologyNote {
+  kind: string;
+  genus: LifeName;
+  species: LifeName | null;
 }
 
 /** The names worth considering at one rank, and how often such a list held the right
@@ -190,6 +219,9 @@ export interface IdentifyResult {
   photo_only_top?: Partial<Record<Rank, string>>;
   /** Whether a place/date prior was applied, and by which method (place lane). */
   prior?: { applied: boolean; method: string };
+  /** The general names of life for a find with no fungus in it, or a slime mould; missing
+   *  when the server doesn't name other life, or for any other find. */
+  other_life?: OtherLife | null;
 }
 
 export interface Where {

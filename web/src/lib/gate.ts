@@ -1,6 +1,7 @@
 // What the Identify page says about the not-a-fungus gate (fungusgate.py on the server).
 
 import type { FindGate, GateVerdict, IdentifyResult, PhotoResult } from "./api";
+import { LIFE_NEXT } from "./otherLife";
 
 export interface GateBanner {
   verdict: "unsure" | "not_fungus";
@@ -10,9 +11,26 @@ export interface GateBanner {
 
 /** The banner above a result, or null when the find looks like a fungus (or the gate
  *  didn't run). */
-export function gateBanner(r: Pick<IdentifyResult, "gate">): GateBanner | null {
+export function gateBanner(r: Pick<IdentifyResult, "gate"> & Partial<Pick<IdentifyResult, "other_life">>): GateBanner | null {
   const g: FindGate | null | undefined = r.gate;
   if (!g || g.verdict === "fungus") return null;
+  // With the general names of life below it (otherLife.ts), the notice leads into them.
+  if (r.other_life && g.looks_like === "slime") {
+    return {
+      verdict: g.verdict,
+      title: g.message ?? "This looks like a slime mould.",
+      body: "Slime moulds aren't fungi. Below: what a general model of living things makes of it, " +
+        "then MycoMap's closest DNA-verified look-alikes, without a stated chance.",
+    };
+  }
+  if (r.other_life && g.verdict === "not_fungus") {
+    return {
+      verdict: "not_fungus",
+      title: g.message ?? "This doesn't look like a fungus.",
+      body: "MycoMap Vision names only DNA-verified fungi, so it gives no fungus name. Below is what " +
+        "a general model of living things makes of these photos.",
+    };
+  }
   if (g.looks_like === "slime") {
     return {
       verdict: g.verdict,
@@ -111,10 +129,12 @@ export const WHAT_NEXT_SLIME: NextSteps = {
   ],
 };
 
-export function whatNext(results: Pick<IdentifyResult, "gate">[]): NextSteps {
+export function whatNext(results: (Pick<IdentifyResult, "gate"> & Partial<Pick<IdentifyResult, "other_life">>)[]): NextSteps {
   const verdicts = results.map((r) => r.gate?.verdict ?? "fungus");
   const kind: GateVerdict = verdicts.includes("fungus") || !verdicts.length ? "fungus"
     : verdicts.includes("unsure") ? "unsure" : "not_fungus";
   if (kind !== "fungus" && results.some((r) => r.gate?.looks_like === "slime")) return WHAT_NEXT_SLIME;
+  // Not a fungus, with the general names of life given: compare them, or start over.
+  if (kind === "not_fungus" && results.some((r) => r.other_life)) return LIFE_NEXT;
   return WHAT_NEXT[kind];
 }

@@ -2,9 +2,11 @@ import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, 
          type RefObject, type SetStateAction } from "react";
 import { useQuery, useMutation, type UseQueryResult } from "@tanstack/react-query";
 import { ArrowUpRight, CalendarDays, Camera, Check, ChevronRight, Circle, CircleHelp, Cpu, Dna, ImagePlus,
-         ImageOff, Lightbulb, Link2, Loader2, LocateFixed, Lock, Map as MapIcon, MapPin, Microscope, Pencil, Plus, RotateCcw,
+         ImageOff, Leaf, Lightbulb, Link2, Loader2, LocateFixed, Lock, Map as MapIcon, MapPin, Microscope, Pencil, Plus, RotateCcw,
          TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EcologyNotes, OtherLifeBox } from "@/components/OtherLife";
+import { ecologyLine, ecologyPhotos, ecologyShort, otherLifeShown } from "@/lib/otherLife";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -48,7 +50,7 @@ import { identifyGate, LIKELY_COPY, SAFETY_LINE, SEQUENCING_URL } from "@/lib/pu
 import { capitalize, plainMethod, publicMethodLabel, publicModelName } from "@/lib/publicNames";
 import { SafetyNote } from "@/components/SafetyNote";
 import { canStartOver, startOver } from "@/lib/startOver";
-import { InatSuggestions, VisionHeadline } from "@/components/InatSuggestions";
+import { InatSuggestions, LifeAnswer, VisionHeadline } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
 import { ContextPanel } from "@/components/ContextPanel";
 import { FOLD_ROW, PhoneFold, usePhone } from "@/components/PhoneFold";
@@ -1251,6 +1253,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
   const specimens = photo ? photo.specimens : r.specimens;
   // The not-a-fungus gate (lib/gate.ts): its notice, and whether the chance is withheld.
   const banner = gateBanner(r);
+  const life = otherLifeShown(r);
   const gate = { notFungus: banner?.verdict === "not_fungus", withheld: chanceWithheld(r) };
   const answer = answerFor(r, gate);
   const hints = withoutKeptAllNote(pageHints(r));
@@ -1286,8 +1289,11 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
       <CardContent className="p-0">
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
+        {life && <div className={banner ? "mt-4" : ""}><OtherLifeBox life={life} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
-        <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
+        <LifeAnswer.Provider value={life}>
+          <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
+        </LifeAnswer.Provider>
         {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}
@@ -1466,6 +1472,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
             {a.lookAlike && " · no chance is stated for these photos"}
           </p>
           <Facts n={h} extra={photoOnlyNote(r, h)} />
+          <EcologyNotes photos={ecologyPhotos(r)} />
         </>
       ) : (
         <>
@@ -1597,8 +1604,16 @@ function PhotoSwitcher({ r, urls, view, setView, observation }: {
               </span>
               {chip && <PhotoTypeChip label={chip} leftOut={leftOutByType(p)} testId={`photo-type-${p.photo}`} />}
               {label ? (
-                <span className="text-[11px] font-medium text-amber-700" data-testid={`photo-gate-${p.photo}`}>
-                  {label}
+                <span className="flex flex-col items-center leading-tight">
+                  <span className="text-[11px] font-medium text-amber-700" data-testid={`photo-gate-${p.photo}`}>
+                    {label}
+                  </span>
+                  {ecologyShort(p) && (
+                    <span className="flex max-w-[5rem] items-center gap-0.5 truncate text-[10px] text-[#3f6b8a]"
+                          data-testid={`photo-ecology-${p.photo}`} title={ecologyLine(p) ?? undefined}>
+                      <Leaf className="h-2.5 w-2.5 shrink-0" aria-hidden />{ecologyShort(p)}
+                    </span>
+                  )}
                 </span>
               ) : (
                 <span className={`text-[11px] tabular-nums ${agrees ? "font-semibold text-myco-green" : "text-muted-foreground"}`}>
@@ -1632,6 +1647,12 @@ function PhotoVerdict({ p, onInclude }: { p: PhotoResult; onInclude?: (photo: nu
       <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
         <span className="font-semibold">Photo {n} doesn't look like a fungus,</span> so it was left
         out of the answer.
+        {p.ecology && (
+          <p className="mt-1 flex items-start gap-1.5 text-[#2f3a44]" data-testid={`text-photo-ecology-${p.photo}`}>
+            <Leaf className="mt-0.5 h-4 w-4 shrink-0 text-[#4f7a43]" aria-hidden />
+            <span><span className="font-semibold">Ecology note:</span> {ecologyLine(p)}</span>
+          </p>
+        )}
       </div>
     );
   }

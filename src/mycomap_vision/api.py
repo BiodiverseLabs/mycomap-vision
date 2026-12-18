@@ -35,7 +35,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, Redirec
                                Response)
 from PIL import Image
 
-from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, life, life_api, linkcards, manifest, phototypes,
+from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, life, life_api, site_life, linkcards, manifest, phototypes,
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
@@ -1799,14 +1799,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         hidden: np.ndarray | None = None, n_specimens: int = 6,
                         vectors: list | None = None, pooled: list | None = None,
                         include=(), deep: list | None = None,
-                        ahead: "list[heldphotos.Held] | None" = None) -> dict:
+                        ahead: "list[heldphotos.Held] | None" = None,
+                        other_life: bool = False) -> dict:
         """One model's answer through the queue, timed: waiting, embedding, scoring.
         `hidden`: reference columns left out (Identifier.identify_vectors). `vectors`, when
         given, gets the photos' vectors appended (for yours.for_person). `pooled`, when
         given, gets the site's answer from the same photos appended (site_answer), so one
         run answers the API and the Identify page alike. `include`: photos to count even
         though their photo-type tag would leave them out (phototypes.decide). `deep`, when
-        given, gets the answer's names ten deep (Identifier.identify_vectors)."""
+        given, gets the answer's names ten deep (Identifier.identify_vectors). `other_life`:
+        the website's answer, which names other life where no photo shows a fungus and adds
+        Ecology notes (site_life.py), from the BioCLIP 2.5 vectors this pass already made."""
         def embed():                                 # the worker holds gpu_lock
             model = backbone_model(backbone)
             parts = [p if p is not None else embed_one(ident, model, im)
@@ -1817,6 +1820,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             verdicts.append(judged if all(v is not None for v in judged) else None)
             tagged = [p[3] for p in parts]
             tags.append(tagged if all(t is not None for t in tagged) else None)
+            bases.append([life_vector(ident, p) for p in parts])
             return np.stack([p[0] for p in parts])
 
         def finish(vecs, sims):
@@ -1825,13 +1829,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             if pooled is not None:
                 pooled.append(site_answer(ident, vecs, sims, context, may_show, verdicts[0],
                                           hidden, tags[0], include))
-            return ident.identify_vectors(vecs, top_k, n_specimens=n_specimens, context=context,
-                                          sims=sims, photo_lookup=photo_lookup,
-                                          may_show=may_show, gate=verdicts[0],
-                                          higher_ranks=higher, hidden=hidden, types=tags[0],
-                                          include=include, deep=deep)
+            result = ident.identify_vectors(vecs, top_k, n_specimens=n_specimens, context=context,
+                                            sims=sims, photo_lookup=photo_lookup,
+                                            may_show=may_show, gate=verdicts[0],
+                                            higher_ranks=higher, hidden=hidden, types=tags[0],
+                                            include=include, deep=deep)
+            if other_life:
+                add_site_life(result, bases[0], context, timer)
+            return result
         verdicts: list = []
         tags: list = []
+        bases: list = []
         # Photos sent ahead, already read by this very model and gate: not read again.
         ready = [p.parts(ident) for p in ahead] if ahead else [None] * len(images)
 
@@ -1846,6 +1854,25 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             key=id(ident), photos=len(unread), embed=embed, search=ident.nearest.photo_sims,
             finish=finish, interactive=interactive, timer=timer,
             steps=[] if interactive else [read(i) for i in unread]))
+
+    def life_vector(ident: Identifier, part: tuple):
+        """A photo's BioCLIP 2.5 vector from its embed_one part, for the general names of life;
+        None when this model's pass doesn't make one (v1 forks BioCLIP 2)."""
+        if ident.backbone == trees.BASE:
+            return part[0]
+        return part[1] if part[1] is not None and ident.base_name() == trees.BASE else None
+
+    def add_site_life(result: dict, bases: list, context: "Context", timer: "apiv1.Timer") -> None:
+        """The general names of life on a website answer (site_life.py), timed; any failure
+        leaves the fungus answer as it is."""
+        if site_lifer is None:
+            return
+        start = time.monotonic()
+        try:
+            site_lifer.add(result, bases, context.latitude, context.longitude)
+        except Exception as e:  # noqa: BLE001 - the fungus answer never depends on it
+            note(f"[site-life] not added: {type(e).__name__}: {e}")
+        timer.add("life_ms", time.monotonic() - start)
 
     def site_answer(ident: Identifier, vecs, sims, context, may_show, gate, hidden,
                     types=None, include=()) -> dict:
@@ -1972,7 +1999,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             vectors: list = []
             pooled = embed_and_score(ident, backbone, images, context, may_show, timer,
                                      n_specimens=yours.POOL, vectors=vectors, include=include,
-                                     ahead=ahead)
+                                     ahead=ahead, other_life=True)
             answered.append((backbone, method, served_version(backbone, method, ident)))
             result, spare = yours.split_pool(pooled)
             vecs = vectors[0] if vectors else None
@@ -3915,14 +3942,22 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 return model
         raise trees_api.NoTreeVector(f"no served model is on {trees.BASE}")
 
+    site_lifer: "site_life.SiteLife | None" = None
     if life_identifier is True:
         life_identifier = None
-        if v1_on and life_api.folder():
+        if (v1_on or site_life.switched_on()) and life_api.folder():
             try:
                 life_identifier = life.LifeIdentifier.load(life_api.folder())
             except (OSError, ValueError, KeyError) as e:     # the fungus site still starts
                 note(f"[life] not served: {type(e).__name__}: {e}")
     life_on = v1_on and bool(life_identifier)
+    # The website's own answers name other life too (site_life.py), behind MV_SITE_LIFE.
+    if life_identifier and site_life.switched_on():
+        try:
+            site_lifer = site_life.SiteLife.load(life_api.folder() or Path("."), life_identifier)
+            note(f"[site-life] on; places {'served' if site_lifer.places else 'absent'}")
+        except (OSError, ValueError, KeyError) as e:
+            note(f"[site-life] off: {type(e).__name__}: {e}")
 
     # The API's public outline (apidocs.py): the Vision site's API page (Research > API) and the tab
     # on mycomap.org/api-docs both render it. Open to anyone, from any site.
@@ -4759,7 +4794,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         results.append(embed_and_score(
                             ident, backbone, images, context, may_show, timer,
                             hidden=hidden if len(hidden) else None, n_specimens=yours.POOL,
-                            vectors=vectors, include=counted_anyway, deep=deep))
+                            vectors=vectors, include=counted_anyway, deep=deep,
+                            other_life=True))
                         scored.append((ident, vectors[0] if vectors else None, hidden))
                         frozen.append((deep, bool(len(own)), int(len(hidden)), this_used))
                 finally:

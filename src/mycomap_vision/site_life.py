@@ -1,0 +1,173 @@
+"""General names of life on the website's answers (Steve, 2026-12-17).
+
+When MycoMap Vision decides that no photo of a find shows a fungus, or that it looks like a slime
+mould, the Identify page answers with what the general names of life (life.py) make of the photos
+(`other_life`), instead of stopping at "not a fungus". In a fungus find, a photo left out as no
+fungus, or tagged a habitat photo (the host tree, the moss it grows in), gets an Ecology note
+(`per_photo[i].ecology`) when the general names are sure of its genus.
+
+Nothing is read twice: v2's own pass already gives BioCLIP 2.5's base vector of every photo (the
+photo tagger and the quick check read it), and those are what the name list is compared with. So
+the cost is the comparison alone, a fraction of a second, inside the same answer.
+
+These names are never MycoMap Vision's: no chance is stated, and they never enter the fungus
+answers, their statistics or the research pages. The developer API keeps its own route
+(/api/v1/identify/life, life_api.py), which a caller chooses.
+
+The state or province, used only to re-rank names by what is recorded there, comes from a grid of
+MycoMap's own reference records (`places.npz` in the list's folder, `mv life places`); without it,
+names are not re-ranked. Off unless MV_SITE_LIFE is set and the list is served (MV_LIFE_DIR).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from . import config, life
+
+SWITCH = "MV_SITE_LIFE"
+PLACES = "places.npz"
+STEP = 0.5                  # degrees a grid cell
+REACH = 3                   # cells an empty one borrows its nearest neighbour from (~150 km)
+ECOLOGY_TYPES = ("habitat", "not_fungus")   # photo-type tags that may show the host or setting
+LIFE_KEYS = ("answer", "likely_genus", "suggestions", "summary", "region")
+
+
+def switched_on() -> bool:
+    return (config.setting(SWITCH) or "").strip().lower() in ("1", "true", "on", "yes")
+
+
+class Places:
+    """A state or province for a point, from a grid of reference records' own states."""
+
+    def __init__(self, lat0: float, lng0: float, step: float, codes: list[str], grid: np.ndarray):
+        self.lat0, self.lng0, self.step, self.codes, self.grid = lat0, lng0, step, codes, grid
+
+    @classmethod
+    def load(cls, path: Path) -> "Places":
+        z = np.load(path, allow_pickle=False)
+        return cls(float(z["lat0"]), float(z["lng0"]), float(z["step"]),
+                   [str(c) for c in z["codes"]], z["grid"])
+
+    def at(self, lat: float | None, lng: float | None) -> str | None:
+        if lat is None or lng is None:
+            return None
+        i = int(np.floor((lat - self.lat0) / self.step))
+        j = int(np.floor((lng - self.lng0) / self.step))
+        if not (0 <= i < self.grid.shape[0] and 0 <= j < self.grid.shape[1]):
+            return None
+        k = int(self.grid[i, j])
+        return self.codes[k - 1] if k > 0 else None
+
+    def save(self, path: Path) -> None:
+        np.savez_compressed(path, lat0=self.lat0, lng0=self.lng0, step=self.step,
+                            codes=np.array(self.codes), grid=self.grid)
+
+
+def build_places(points, regions: dict[str, str], *, lat0: float = 14.0, lat1: float = 84.0,
+                 lng0: float = -170.0, lng1: float = -50.0, step: float = STEP,
+                 reach: int = REACH) -> Places:
+    """The grid from (latitude, longitude, state or province name or code) points: each cell
+    takes the state most of its points name, and an empty cell its nearest filled one within
+    `reach` cells. `regions` is the list's code -> name."""
+    by_name = {name.lower(): code for code, name in regions.items()}
+    codes = sorted(regions)
+    index = {c: i + 1 for i, c in enumerate(codes)}
+    rows, cols = int(round((lat1 - lat0) / step)), int(round((lng1 - lng0) / step))
+    votes: dict[tuple[int, int], Counter] = {}
+    for lat, lng, where in points:
+        if lat is None or lng is None or not where:
+            continue
+        code = where.upper() if where.upper() in index else by_name.get(str(where).lower())
+        if code is None:
+            continue
+        i, j = int(np.floor((lat - lat0) / step)), int(np.floor((lng - lng0) / step))
+        if 0 <= i < rows and 0 <= j < cols:
+            votes.setdefault((i, j), Counter())[code] += 1
+    grid = np.zeros((rows, cols), np.uint8)
+    for (i, j), c in votes.items():
+        grid[i, j] = index[c.most_common(1)[0][0]]
+    filled = grid.copy()
+    for _ in range(reach):                    # grow each state a cell at a time into empty cells
+        grown = filled.copy()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            shifted = np.zeros_like(filled)      # moved one cell, never wrapped round the edge
+            shifted[max(di, 0):rows + min(di, 0), max(dj, 0):cols + min(dj, 0)] = \
+                filled[max(-di, 0):rows + min(-di, 0), max(-dj, 0):cols + min(-dj, 0)]
+            take = (grown == 0) & (shifted > 0)
+            grown[take] = shifted[take]
+        filled = grown
+    return Places(lat0, lng0, step, codes, filled)
+
+
+class SiteLife:
+    """Adds the general names to one model's answer, from the photos' BioCLIP 2.5 vectors."""
+
+    def __init__(self, identifier: "life.LifeIdentifier", places: Places | None = None):
+        self.identifier, self.places = identifier, places
+
+    @classmethod
+    def load(cls, folder: Path, identifier: "life.LifeIdentifier") -> "SiteLife":
+        places = Places.load(folder / PLACES) if (folder / PLACES).exists() else None
+        return cls(identifier, places)
+
+    def region(self, lat: float | None, lng: float | None) -> str | None:
+        code = self.places.at(lat, lng) if self.places is not None else None
+        return code if code in self.identifier.regions else None
+
+    def add(self, result: dict, bases: list, lat: float | None = None,
+            lng: float | None = None) -> dict:
+        """`result` with `other_life` for a find with no fungus (or a slime mould), else with
+        Ecology notes on its left-out photos. `bases`: each photo's BioCLIP 2.5 vector, in the
+        order sent; None where there is none, and then nothing is added."""
+        gate = result.get("gate") or {}
+        verdict = gate.get("verdict")
+        if verdict is None or not bases:
+            return result
+        region = self.region(lat, lng)
+        if verdict == "not_fungus" or gate.get("looks_like") == "slime":
+            if any(b is None for b in bases):
+                return result
+            out = self.identifier.identify(np.stack([np.asarray(b) for b in bases]), region)
+            result["other_life"] = {k: out[k] for k in LIFE_KEYS}
+            return result
+        if verdict != "fungus":
+            return result
+        for p in result.get("per_photo") or []:
+            i = p.get("photo")
+            if not isinstance(i, int) or not 0 <= i < len(bases) or bases[i] is None:
+                continue
+            if not ecology_photo(p):
+                continue
+            note = ecology_note(self.identifier.identify(np.asarray(bases[i])[None], region))
+            if note:
+                p["ecology"] = note
+        return result
+
+
+def ecology_photo(p: dict) -> bool:
+    """A photo of a fungus find that may show its host or setting: left out as no fungus, or
+    tagged a habitat photo."""
+    if (p.get("gate") or {}).get("verdict") == "not_fungus":
+        return True
+    return ((p.get("photo_type") or {}).get("type") in ECOLOGY_TYPES)
+
+
+def ecology_note(out: dict) -> dict | None:
+    """The genus the general names are sure of, and the species when sure; None when unsure, or
+    when it reads a fungus (that is MycoMap Vision's to name)."""
+    genus = out.get("likely_genus")
+    if not genus or not genus.get("sure"):
+        return None
+    answer = out.get("answer") or {}
+    kind = answer.get("kind") or next(
+        (s["kind"] for s in out.get("suggestions") or []
+         if s["name"].split(" ")[0] == genus["name"]), None)
+    if kind in (None, life.FUNGUS):
+        return None
+    pick = ("name", "common_name", "inat_taxon_id")
+    return {"kind": kind, "genus": {k: genus.get(k) for k in pick},
+            "species": ({k: answer.get(k) for k in pick} if answer.get("rank") == "species" else None)}
