@@ -72,7 +72,7 @@ PUBLIC_FILE_DIRS = ("/assets/",)
 # with the same shell, carrying the page's card, so Facebook, X, iMessage and Slack can read
 # it; the app sends a signed-out person on to sign in, as a full page load would
 # (web/src/lib/research.ts mustSignIn), and every answer stays behind /api/.
-SHARE_PAGES = ("/", "/about", "/get-involved")
+SHARE_PAGES = ("/", "/about", "/where-it-fits", "/get-involved")
 
 
 # The Research section, open to anyone (Steve, 2026-10-22): its pages (and the old addresses

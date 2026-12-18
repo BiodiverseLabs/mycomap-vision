@@ -6,6 +6,7 @@ import { showsMembersPages } from "./publicView";
 import { V1, utcDay, utcMinute } from "./datasetReleases";
 import { isRunPath } from "./runLink";
 import { FEEDBACK_PATH } from "./feedback";
+import { WHERE_IT_FITS_PATH } from "./whereItFits";
 
 export interface NavItem { href: string; label: string; blurb?: string; members?: boolean }
 
@@ -15,6 +16,7 @@ export const API_PATH = "/research/api";
 export const PUBLIC_NAV: NavItem[] = [
   { href: "/", label: "Identify" },
   { href: "/about", label: "How it works" },
+  { href: WHERE_IT_FITS_PATH, label: "Where it fits" },
   { href: "/get-involved", label: "Get involved" },
 ];
 
@@ -75,7 +77,8 @@ export const MOVED: Record<string, string> = {
  *  (Steve, 2026-10-22: the site's open explainer; the server already sends it, a share page)
  *  and Get involved (Steve, 2026-10-22: the approved redesign, a share page too; every feed it
  *  reads answers signed out, tests/test_get_involved.py). */
-export const PUBLIC_PAGES = [API_PATH, "/api-docs", "/models", "/data", "/about", "/get-involved"];
+export const PUBLIC_PAGES = [API_PATH, "/api-docs", "/models", "/data", "/about", WHERE_IT_FITS_PATH,
+                             "/get-involved"];
 
 export const isResearchPath = (path: string) => path === "/research" || path.startsWith("/research/");
 
