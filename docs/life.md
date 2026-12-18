@@ -144,7 +144,8 @@ API is unchanged either way: `POST /api/v1/identify` keeps pointing to `/identif
   like Fagus (beeches), likely American beech"). Notes on what a fungus grows on, read from the
   mushroom photo itself, were measured and set aside (Steve, 2026-12-18).
 - **No second model run:** v2's own pass already gives each photo's BioCLIP 2.5 vector, so
-  only the comparison with the list is added (`life_ms` in the timing). v1 answers, and shared
+  only the comparison with the list is added (`life_ms` in the timing): about 0.1 s a find
+  on a PC, run after the model's queue so nobody waits behind it. v1 answers, and shared
   links kept from v1, get nothing.
 - **Failure:** any error leaves the fungus answer as it is, with `[site-life] not added` in the
   log.

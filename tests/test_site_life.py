@@ -339,3 +339,23 @@ def test_the_places_command_builds_the_grid_from_us_and_canadian_records(conn, t
     got = site_life.Places.load(tmp_path / site_life.PLACES)
     assert got.at(39.7, -86.2) == "IN" and got.at(43.7, -79.4) == "ON"
     assert got.at(19.4, -99.1) is None, "only US and Canadian records place a state"
+
+
+def test_the_names_are_compared_after_the_model_is_free_not_while_others_wait(
+        conn, tmp_path, monkeypatch):
+    from mycomap_vision import workqueue
+    queues, held = [], []
+    made = workqueue.ModelQueue.__init__
+
+    def keep(self, *a, **kw):
+        made(self, *a, **kw)
+        queues.append(self)
+    monkeypatch.setattr(workqueue.ModelQueue, "__init__", keep)
+    add = site_life.SiteLife.add
+
+    def spy(self, *a, **kw):
+        held.append(any(q.lock.locked() for q in queues))
+        return add(self, *a, **kw)
+    monkeypatch.setattr(site_life.SiteLife, "add", spy)
+    r = upload(make(conn, tmp_path, monkeypatch), BEETLE)
+    assert r["other_life"] and queues and held == [False]

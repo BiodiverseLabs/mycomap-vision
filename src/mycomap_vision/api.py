@@ -1834,8 +1834,6 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                             may_show=may_show, gate=verdicts[0],
                                             higher_ranks=higher, hidden=hidden, types=tags[0],
                                             include=include, deep=deep)
-            if other_life:
-                add_site_life(result, bases[0], context, timer)
             return result
         verdicts: list = []
         tags: list = []
@@ -1850,10 +1848,15 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         unread = [i for i, p in enumerate(ready) if p is None]
         # A developer's or mycomap.org's find goes a photo at a time, so a person who arrives
         # meanwhile goes in between (workqueue.py).
-        return model_queue.run(workqueue.Job(
+        answer = model_queue.run(workqueue.Job(
             key=id(ident), photos=len(unread), embed=embed, search=ident.nearest.photo_sims,
             finish=finish, interactive=interactive, timer=timer,
             steps=[] if interactive else [read(i) for i in unread]))
+        if other_life:
+            # After the queue, not in finish: finish runs under the model's lock, and the
+            # names comparison (~0.1 s a photo) would hold up the next person's fungus.
+            add_site_life(answer, bases[0], context, timer)
+        return answer
 
     def life_vector(ident: Identifier, part: tuple):
         """A photo's BioCLIP 2.5 vector from its embed_one part, for the general names of life;
