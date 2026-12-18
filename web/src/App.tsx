@@ -9,12 +9,14 @@ import { api, signInUrl } from "@/lib/api";
 import { API_PATH, MOVED, mustSignIn } from "@/lib/research";
 import { isLoadError, rememberSignedIn, signedInBefore } from "@/lib/visitor";
 import { FEEDBACK_PATH } from "@/lib/feedback";
+import { WHERE_IT_FITS_PATH } from "@/lib/whereItFits";
 
 // Every page but Identify and a run's own loads when it is opened, so someone with photos to
 // identify doesn't wait for the Research and Human Feedback code (Steve, 2026-12-16).
 const ResultsPage = lazy(() => import("@/pages/Results").then((m) => ({ default: m.ResultsPage })));
 const DataPage = lazy(() => import("@/pages/Data").then((m) => ({ default: m.DataPage })));
 const AboutPage = lazy(() => import("@/pages/About").then((m) => ({ default: m.AboutPage })));
+const WhereItFitsPage = lazy(() => import("@/pages/WhereItFits").then((m) => ({ default: m.WhereItFitsPage })));
 const GetInvolvedPage = lazy(() => import("@/pages/GetInvolved").then((m) => ({ default: m.GetInvolvedPage })));
 const ApiDocsPage = lazy(() => import("@/pages/ApiDocs").then((m) => ({ default: m.ApiDocsPage })));
 const ResearchPage = lazy(() => import("@/pages/ResearchLanding").then((m) => ({ default: m.ResearchPage })));
@@ -77,6 +79,7 @@ export function App() {
         {/* A run's own link (lib/runLink.ts). The tab that just ran it stays on Identify. */}
         <Route path="/r/:id">{(params) => liveRuns.has(params.id) ? <IdentifyPage /> : <RunPage id={params.id} />}</Route>
         <Route path="/about" component={AboutPage} />
+        <Route path={WHERE_IT_FITS_PATH} component={WhereItFitsPage} />
         <Route path="/get-involved" component={GetInvolvedPage} />
         <Route path="/research" component={ResearchPage} />
         <Route path="/research/results" component={ResultsPage} />

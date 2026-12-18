@@ -7,7 +7,7 @@ mycomap.org's login card. Now the pages people share answer with the site's page
 (index.html, the same file /research/api and every /r/<id> already serve to anyone), with
 the card's tags written into its head:
 
-- `/`, `/about` and `/get-involved` (SHARE_PAGES): the site card, its text as Steve picked
+- `/`, `/about`, `/where-it-fits` and `/get-involved` (SHARE_PAGES): the site card, its text as Steve picked
   it, and web/public/og-card.jpg. A signed-out person still goes to sign in: the app sends
   them (web/src/lib/research.ts mustSignIn), and every answer and photo stays behind /api/.
 - `/r/<id>`, a run's own link: the answer as its page states it (the same settled rule,
@@ -55,6 +55,7 @@ CARD_SIZE = (1200, 630)
 SHARE_PAGES = {
     "/": SITE_TITLE,
     "/about": "How MycoMap Vision works",
+    "/where-it-fits": "Where MycoMap Vision fits",
     "/get-involved": "Get involved with MycoMap Vision",
 }
 

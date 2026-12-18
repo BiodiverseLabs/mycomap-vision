@@ -1,0 +1,399 @@
+<header class="band hero">
+<div class="in">
+<h1>Vision isn't just about naming mushrooms</h1>
+<p class="lead">It doesn't just answer "what is this?" It also answers "is this one worth collecting?", for people in the field with the app.</p>
+<figure class="fig">
+<svg viewBox="0 30 800 390" role="img" aria-label="A flywheel: a member finds a fungus, Vision with Atlas and DNA records says whether to collect it, only those finds are barcoded, and what we learn improves the tree, the Atlas and Vision, which makes the next recommendation better.">
+<defs><marker id="fa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f3ebe2"/></marker></defs>
+<g fill="none" stroke="#f3ebe2" stroke-width="3" marker-end="url(#fa)">
+<path d="M515 90A230 150 0 0 1 608 157"/><path d="M608 283A230 150 0 0 1 515 350"/><path d="M285 350A230 150 0 0 1 192 283"/><path d="M192 157A230 150 0 0 1 285 90"/>
+</g>
+<g font-family="Source Sans 3, Segoe UI, sans-serif" text-anchor="middle">
+<text x="400" y="208" font-size="19" fill="#ffffff" font-family="Libre Franklin, sans-serif" font-weight="600">Every barcode goes</text>
+<text x="400" y="234" font-size="19" fill="#ffffff" font-family="Libre Franklin, sans-serif" font-weight="600">where it teaches most</text>
+<rect x="300" y="40" width="200" height="60" rx="30" fill="#f6efe6"/>
+<text x="400" y="66" font-size="19" font-weight="600" font-family="Libre Franklin, sans-serif" fill="#4a3728">Find</text>
+<text x="400" y="87" font-size="14" fill="#5c4a3a">photo in the field app</text>
+<rect x="530" y="180" width="220" height="80" rx="40" fill="hsl(82 53% 51%)"/>
+<text x="640" y="212" font-size="21" font-weight="600" font-family="Libre Franklin, sans-serif" fill="#2a2016">Collect?</text>
+<text x="640" y="236" font-size="14" fill="#2a2016">Vision + Atlas + DNA records</text>
+<rect x="300" y="340" width="200" height="60" rx="30" fill="#f6efe6"/>
+<text x="400" y="366" font-size="19" font-weight="600" font-family="Libre Franklin, sans-serif" fill="#4a3728">Barcode</text>
+<text x="400" y="387" font-size="14" fill="#5c4a3a">the finds that matter</text>
+<rect x="50" y="180" width="220" height="80" rx="40" fill="#f6efe6"/>
+<text x="160" y="212" font-size="19" font-weight="600" font-family="Libre Franklin, sans-serif" fill="#4a3728">Learn</text>
+<text x="160" y="236" font-size="14" fill="#5c4a3a">tree, Atlas and Vision improve</text>
+</g>
+</svg>
+</figure>
+<div class="wins">
+<div><b>Fewer wasted barcodes</b>money goes to finds that add something</div>
+<div><b>A steeper species curve</b>more species for each barcode</div>
+<div><b>Faster discovery</b>new species reach the lab sooner</div>
+<div><b>Faster range maps</b>Atlas learns where species live</div>
+</div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#collect">Collect or skip</a>
+<a href="#goal">The bigger goal</a>
+<a href="#jobs">What Vision does</a>
+<a href="#parts">The Features loop</a>
+<a href="#sees">What it sees</a>
+<a href="#rounds">Rounds</a>
+<a href="#principles">How we work</a>
+<a href="#status">Status</a>
+</nav>
+
+<section class="band alt" id="collect">
+<div class="in">
+<h2>Collect or skip: the app's call</h2>
+<div class="two">
+<div>
+<ul class="rows">
+<li><b>Vision isn't sure of the species</b><span class="chip c-live">Collect</span></li>
+<li><b>Few DNA records</b><span class="chip c-live">Collect</span><small>5 or fewer validated in the state, or 20 or fewer anywhere</small></li>
+<li><b>Outside its known range</b><span class="chip c-live">Collect</span><small>more than 5 cells (0.1°) beyond every validated site on its Atlas map</small></li>
+<li><b>Known, well mapped, in range</b><span class="chip c-plan">Skip</span></li>
+</ul>
+<div class="flow" style="margin-top:18px"><div><strong>84%</strong>of calls matched what DNA later showed</div></div>
+<p class="note">BioCLIP 2.5 (v2) on 50 records validated by DNA afterwards, 29 Nov 2026; the older v1 scored 82%. Live in the app.</p>
+</div>
+<figure class="curve">
+<svg viewBox="0 0 440 280" role="img" aria-label="Illustration: species found against barcodes paid for. Barcoding recommended finds climbs faster than barcoding every find.">
+<g stroke="currentColor" stroke-width="2" fill="none"><path d="M50 20V240H420"/></g>
+<path d="M50 240C120 150 200 110 410 80" fill="none" stroke="var(--soft)" stroke-width="3.5" stroke-dasharray="8 6"/>
+<path d="M50 240C100 110 180 55 410 30" fill="none" stroke="hsl(82 53% 45%)" stroke-width="4.5"/>
+<g font-family="Source Sans 3, Segoe UI, sans-serif" font-size="15" fill="currentColor">
+<text x="408" y="50" text-anchor="end" class="gl" font-weight="600">barcode what Vision recommends</text>
+<text x="408" y="104" text-anchor="end" class="sub">barcode every find</text>
+<text x="235" y="266" text-anchor="middle">barcodes paid for</text>
+<text x="36" y="130" text-anchor="middle" transform="rotate(-90 36 130)">species found</text>
+</g>
+</svg>
+<figcaption>The aim. Illustration, not data.</figcaption>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="band" id="goal">
+
+<div class="in">
+<h2>The bigger goal: a taxonomy that keeps learning</h2>
+<blockquote class="goal">A <em>continually updated</em> fungal taxonomy that <em>starts from DNA</em>, is <em>informed by vision and geography</em>, and is <em>open to expert curation</em>.<span>From the December 2026 taxonomy update.</span></blockquote>
+<div class="netwrap">
+<figure class="tree scroll">
+<svg viewBox="60 14 830 326" role="img" aria-label="Schematic network: collections as dots, joined by lines of different kinds: DNA, look-alike from Vision, found nearby, same host tree, and a dashed future omics layer. A thick DNA line marks replicated evidence.">
+<g fill="none" stroke-linecap="round">
+<path d="M120 90L260 60" stroke="currentColor" stroke-width="9"/>
+<path d="M260 60L390 160M390 160L540 90M540 90L720 160M200 210L340 300M570 250L760 310" stroke="currentColor" stroke-width="3"/>
+<path d="M120 90L200 210M200 210L390 160M570 250L720 160M340 300L570 250" stroke="hsl(82 53% 45%)" stroke-width="3.5"/>
+<path d="M390 160L570 250M720 160L760 310" stroke="#3f8f8a" stroke-width="3"/>
+<path d="M540 90L570 250" stroke="#b08a5a" stroke-width="3"/>
+<path d="M200 210L570 250" stroke="var(--soft)" stroke-width="2.5" stroke-dasharray="3 7"/>
+</g>
+<g fill="var(--bg)" stroke="currentColor" stroke-width="3">
+<circle cx="120" cy="90" r="13"/><circle cx="260" cy="60" r="13"/><circle cx="200" cy="210" r="13"/><circle cx="390" cy="160" r="13"/><circle cx="340" cy="300" r="13"/><circle cx="540" cy="90" r="13"/><circle cx="570" cy="250" r="13"/><circle cx="720" cy="160" r="13"/><circle cx="760" cy="310" r="13"/>
+</g>
+<g font-family="Source Sans 3, Segoe UI, sans-serif" font-size="17" fill="currentColor">
+<text x="96" y="40" font-weight="600">DNA, replicated</text>
+<text x="450" y="108" text-anchor="middle">DNA</text>
+<text x="122" y="160" class="gl" font-weight="600">Vision: look alike</text>
+<text x="470" y="194" fill="#3f8f8a" font-weight="600">found nearby</text>
+<text x="560" y="172" fill="#b08a5a" font-weight="600">same host tree</text>
+<text x="330" y="246" class="sub">other 'omics, later</text>
+<text x="760" y="245" fill="#3f8f8a">found nearby</text>
+<text x="430" y="300" class="gl">look alike</text>
+
+</g>
+</svg>
+<figcaption>Dots are collections. Thicker line = replicated evidence. Schematic, not data.</figcaption>
+</figure>
+<div>
+<span class="chip c-dec">Early thinking</span>
+<ul class="layers">
+<li><b>DNA</b>The ITS tree: one layer, not the whole</li>
+<li><b class="gl">Vision</b>Best proxy for morphology</li>
+<li><b style="color:#3f8f8a">Found nearby</b>Collected close together</li>
+<li><b style="color:#b08a5a">Same host tree</b>Ecology: the same host or substrate</li>
+<li><b>Other 'omics</b>Later</li>
+<li><b>Replication</b>Exact sequence variants, dereplicated; weight added after the tree</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="jobs">
+<div class="in">
+<h2>What Vision does</h2>
+<div class="hub">
+<svg viewBox="0 0 900 480" role="img" aria-labelledby="hub-t" style="width:100%;height:auto;font-family:'Source Sans 3',sans-serif">
+<title id="hub-t">Everything Vision connects to: the field app, Validation, Atlas, “Research Grade”, the DNA tree, the Features model and an open release</title>
+<defs><marker id="hA" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="var(--gdeep)"/></marker>
+<marker id="hB" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#8a7a6a"/></marker></defs>
+<line x1="450" y1="87" x2="450" y2="196" stroke="#8a7a6a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#hB)"/>
+<text x="450" y="142" text-anchor="middle" font-size="14.5" fill="#8a7a6a" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">vetted outside photos</text>
+<line x1="361" y1="224" x2="238" y2="155" stroke="var(--gdeep)" stroke-width="2.6" marker-end="url(#hA)"/>
+<text x="299" y="189" text-anchor="middle" font-size="14.5" fill="var(--gdeep)" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">collect or skip</text>
+<line x1="354" y1="241" x2="216" y2="247" stroke="#8a7a6a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#hB)"/>
+<text x="291" y="232" text-anchor="middle" font-size="14.5" fill="#8a7a6a" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">model + dataset</text>
+<line x1="229" y1="353" x2="367" y2="267" stroke="var(--gdeep)" stroke-width="2.6" marker-end="url(#hA)"/>
+<text x="284" y="293" text-anchor="end" font-size="14.5" fill="var(--gdeep)" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">does the photo agree?</text>
+<line x1="359" y1="250" x2="221" y2="337" stroke="var(--gdeep)" stroke-width="2.6" marker-end="url(#hA)"/>
+<text x="312" y="323" text-anchor="start" font-size="14.5" fill="var(--gdeep)" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">DNA-checked labels</text>
+<line x1="450" y1="284" x2="450" y2="397" stroke="#8a7a6a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#hB)" marker-start="url(#hB)"/>
+<text x="462" y="340" text-anchor="start" font-size="14.5" fill="#8a7a6a" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">the Features loop</text>
+<line x1="537" y1="259" x2="675" y2="345" stroke="#8a7a6a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#hB)"/>
+<text x="606" y="302" text-anchor="middle" font-size="14.5" fill="#8a7a6a" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">look-alike scores</text>
+<line x1="662" y1="155" x2="539" y2="224" stroke="var(--gdeep)" stroke-width="2.6" marker-end="url(#hA)"/>
+<text x="601" y="189" text-anchor="middle" font-size="14.5" fill="var(--gdeep)" font-weight="600" paint-order="stroke" stroke="var(--bg)" stroke-width="5">where it can live</text>
+<rect x="350.0" y="23.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="450" y="48" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">“Research Grade”</text>
+<text x="450" y="68" text-anchor="middle" font-size="13.5" fill="#8a7a6a">which outside photos to trust</text>
+<rect x="50.0" y="91.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="150" y="116" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">Field app</text>
+<text x="150" y="136" text-anchor="middle" font-size="13.5" fill="#8a7a6a">people collecting</text>
+<rect x="10.0" y="221.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="110" y="246" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">Open release</text>
+<text x="110" y="266" text-anchor="middle" font-size="13.5" fill="#8a7a6a">Zenodo, citable</text>
+<rect x="50.0" y="351.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="150" y="376" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">Validation</text>
+<text x="150" y="396" text-anchor="middle" font-size="13.5" fill="#8a7a6a">DNA checks each name</text>
+<rect x="350.0" y="403.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="450" y="428" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">Features model</text>
+<text x="450" y="448" text-anchor="middle" font-size="13.5" fill="#8a7a6a">cap, gills, stem…</text>
+<rect x="650.0" y="351.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="750" y="376" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">DNA tree</text>
+<text x="750" y="396" text-anchor="middle" font-size="13.5" fill="#8a7a6a">the taxonomy</text>
+<rect x="650.0" y="91.0" width="200" height="58" rx="10" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="750" y="116" text-anchor="middle" font-size="17" font-weight="600" fill="var(--ink)" font-family="'Libre Franklin',sans-serif">Atlas</text>
+<text x="750" y="136" text-anchor="middle" font-size="13.5" fill="#8a7a6a">range maps</text>
+<ellipse cx="450" cy="240" rx="92" ry="42" fill="var(--green)"/>
+<text x="450" y="238" text-anchor="middle" font-size="22" font-weight="600" fill="#2a2016" font-family="'Libre Franklin',sans-serif">Vision</text>
+<text x="450" y="258" text-anchor="middle" font-size="13" fill="#2a2016">BioCLIP 2.5, fine-tuned</text>
+</svg>
+<p class="note"><span class="key"><i class="k-live"></i>Running</span> <span class="key"><i class="k-next"></i>Next, building or planned</span> As of 18 Dec 2026.</p>
+</div>
+<div class="jobs">
+<div class="job"><span class="chip c-live">Live</span><b>Recommend</b><span>Collect or skip, in the field app</span></div>
+<div class="job"><span class="chip c-live">Live</span><b>Identify</b><span>The species guess feeds the call</span></div>
+<div class="job"><span class="chip c-run">Next</span><b>Score look-alikes</b><span>How alike any two observations look</span></div>
+<div class="job"><span class="chip c-plan">Next</span><b>Find the field cut</b><span>Where photos stop telling groups apart; informs ranks</span></div>
+<div class="job"><span class="chip c-plan">Research</span><b>Explain differences</b><span>Which feature makes two groups differ</span></div>
+</div>
+</div>
+</section>
+
+<section class="band hero" id="parts">
+<div class="in">
+<h2 style="color:#fff">How Vision gets sharper: the Features loop</h2>
+<p>Vision and our Features model (cap, gills, stem, ring …) teach each other. Most arrows are planned, not built yet.</p>
+<figure class="fig">
+<svg viewBox="0 0 800 480" role="img" aria-label="A loop between MycoMap Vision and the Features model. Feature maps flow to Vision; Vision's confused species and the record's genus flow back. Contributors color photos for the Features model; SAM only draws edges; Vision can ask observers for a missing view.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f3ebe2"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="hsl(82 53% 51%)"/></marker>
+</defs>
+<g font-family="Source Sans 3, Segoe UI, sans-serif">
+<!-- arcs -->
+<path d="M556 146 C480 40, 320 40, 244 146" fill="none" stroke="#f3ebe2" stroke-width="3" marker-end="url(#ah)"/>
+<path d="M244 314 C320 420, 480 420, 556 314" fill="none" stroke="#f3ebe2" stroke-width="3" marker-end="url(#ah)"/>
+<text x="400" y="30" text-anchor="middle" font-family="Libre Franklin, sans-serif" font-weight="600" font-size="17" fill="#ffffff">Features → Vision</text>
+<g text-anchor="middle" font-size="15" fill="#e9ddcf">
+<text x="400" y="106">which feature it reads</text>
+<text x="400" y="128">ask for the missing view</text>
+<text x="400" y="150">look-alikes, feature by feature</text>
+<text x="400" y="172">feature crops as extra views</text>
+<text x="400" y="272">confused pairs pick photos</text>
+<text x="400" y="294">genus picks the buttons</text>
+</g>
+<text x="400" y="440" text-anchor="middle" font-family="Libre Franklin, sans-serif" font-weight="600" font-size="17" fill="#ffffff">Vision → Features</text>
+<!-- Vision -->
+<circle cx="170" cy="230" r="108" fill="#f6efe6"/>
+<circle cx="170" cy="230" r="108" fill="none" stroke="#ffffff" stroke-opacity=".5" stroke-width="2"/>
+<g text-anchor="middle" fill="#4a3728">
+<text x="170" y="204" font-family="Libre Franklin, sans-serif" font-weight="600" font-size="20">MycoMap Vision</text>
+<text x="170" y="230" font-size="15">names the species</text>
+<text x="170" y="256" font-size="13">BioCLIP 2.5, fine-tuned</text>
+<text x="170" y="275" font-size="13">+ nearest specimens</text>
+</g>
+<!-- Parts -->
+<circle cx="630" cy="230" r="108" fill="hsl(82 53% 51%)"/>
+<g text-anchor="middle" fill="#2a2016">
+<text x="630" y="204" font-family="Libre Franklin, sans-serif" font-weight="600" font-size="20">Features model</text>
+<text x="630" y="230" font-size="15">labels every square</text>
+<text x="630" y="256" font-size="13">32 × 32 grid on DINOv3</text>
+<text x="630" y="275" font-size="13">cap, gills, stem, ring …</text>
+</g>
+<!-- side actors -->
+<line x1="120" y1="68" x2="128" y2="132" stroke="#cdbcaa" stroke-width="2" stroke-dasharray="5 5"/>
+<rect x="10" y="22" width="190" height="46" rx="23" fill="none" stroke="#cdbcaa" stroke-width="1.5"/>
+<text x="105" y="42" text-anchor="middle" font-size="14" fill="#ffffff">Reference specimens</text>
+<text x="105" y="60" text-anchor="middle" font-size="12.5" fill="#cdbcaa">matched by nearest photo</text>
+<line x1="684" y1="68" x2="676" y2="132" stroke="#cdbcaa" stroke-width="2" stroke-dasharray="5 5"/>
+<rect x="600" y="22" width="190" height="46" rx="23" fill="none" stroke="#cdbcaa" stroke-width="1.5"/>
+<text x="695" y="42" text-anchor="middle" font-size="14" fill="#ffffff">SAM draws the edges</text>
+<text x="695" y="60" text-anchor="middle" font-size="12.5" fill="#cdbcaa">knows nothing about fungi</text>
+<line x1="128" y1="330" x2="112" y2="394" stroke="#f3ebe2" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="10" y="400" width="190" height="56" rx="28" fill="none" stroke="#f3ebe2" stroke-width="1.5"/>
+<text x="105" y="424" text-anchor="middle" font-size="14" fill="#ffffff">Observers</text>
+<text x="105" y="443" text-anchor="middle" font-size="12.5" fill="#cdbcaa">asked for the underside</text>
+<line x1="690" y1="398" x2="674" y2="338" stroke="hsl(82 53% 51%)" stroke-width="2.5" marker-end="url(#ag)"/>
+<rect x="600" y="400" width="190" height="56" rx="28" fill="none" stroke="hsl(82 53% 51%)" stroke-width="2"/>
+<text x="695" y="424" text-anchor="middle" font-size="14" fill="#ffffff">Contributors color</text>
+<text x="695" y="443" text-anchor="middle" font-size="12.5" fill="#cdbcaa">check photos weigh each person</text>
+</g>
+</svg>
+</figure>
+<div class="tools">
+<div><b>Vision</b>fine-tuned BioCLIP 2.5 + nearest specimens</div>
+<div><b>Features model</b>names the cap, gills, stem … in each square of a 32 × 32 grid</div>
+<div><b>SAM</b>draws edges only; knows nothing about fungi</div>
+<div><b>SAE</b>splits a photo into 16,384 patterns; 111 fungus-specific so far</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="sees">
+<div class="in">
+<h2>What our Features model sees today</h2>
+<div class="btns" style="margin-bottom:16px"><span style="--c:#e05a4e">Cap</span><span style="--c:#3f7de0">Gills</span><span style="--c:#4cb85c">Stem</span><span style="--c:#9a6fd0">Base / volva</span><span style="--c:#3fa3a0">Pores</span><span style="--c:#2878b4">Other spore surface</span></div>
+<div class="att">
+<figure><img src="img/feat-laccaria.jpg" alt="Laccaria amethystina: caps colored cap, gills blue, stems green" loading="lazy"><figcaption><i>Laccaria amethystina</i>: caps, gills, stems</figcaption></figure>
+<figure><img src="img/feat-amanita.jpg" alt="Amanita amerivirosa: cap and stem colored, a few base squares at the bottom" loading="lazy"><figcaption><i>Amanita amerivirosa</i>: cap, stem, a little base</figcaption></figure>
+<figure><img src="img/feat-daedaleopsis.jpg" alt="Daedaleopsis confragosa: the whole pore surface colored as pores" loading="lazy"><figcaption><i>Daedaleopsis confragosa</i>: the pore surface</figcaption></figure>
+<figure><img src="img/feat-boletus.jpg" alt="Boletus edulis: cap and pores right, but the stem also colored as pores" loading="lazy"><figcaption><i>Boletus edulis</i>: miss, stem read as pores</figcaption></figure>
+<figure><img src="img/feat-lycoperdon.jpg" alt="Lycoperdon perlatum puffballs colored as spore surface and stem" loading="lazy"><figcaption><i>Lycoperdon perlatum</i>: no puffballs colored yet, so it borrows other words</figcaption></figure>
+</div>
+<p class="note">The 18 Dec model on training photos nobody colored and it never saw. Squares it is under 50% sure of are left clear.</p>
+</div>
+</section>
+
+<section class="band alt" id="loop">
+<div class="in">
+<h2>Features → Vision</h2>
+<p>Where Vision looks. Bright = where its evidence came from.</p>
+<div class="att">
+<figure><img src="img/att-222661230.jpg" alt="Pluteus deceptivus on a ruler, and Vision's map: brightest on the gills and cap, not the stem or ruler" loading="lazy"><figcaption><i>Pluteus deceptivus</i>: reads the gills</figcaption></figure>
+<figure><img src="img/att-23872818.jpg" alt="Entoloma setastipes on a field slip, and Vision's map: bright on the cap, dark on the printed numbers" loading="lazy"><figcaption><i>Entoloma setastipes</i>: ignores the slip</figcaption></figure>
+<figure><img src="img/att-554818809.jpg" alt="Pluteus longistriatus in a field slip bag, and Vision's map: bright on the mushroom only" loading="lazy"><figcaption><i>Pluteus longistriatus</i>: ignores the bag</figcaption></figure>
+</div>
+<p class="note">Real Vision v1 maps on training photos, October. Red outline = the specimen. Each answer was right. Across October checks: focus on the specimen 85% of the time; blurring the fungus loses 88–91% of right answers.</p>
+<h3 style="margin-top:28px">Which feature Vision reads <span class="chip c-dec">Checked 18 Dec</span></h3>
+<div class="two">
+<div><p class="bl">Share of the photo (grey) → share of Vision's attention (green)</p><div class="cmp"><span>Cap</span><div><i style="width:14%"></i><b style="width:21%"></b></div><em>14% → 21%</em></div><div class="cmp"><span>Spore surface</span><div><i style="width:12%"></i><b style="width:17%"></b></div><em>12% → 17%</em></div><div class="cmp"><span>Stem</span><div><i style="width:3%"></i><b style="width:5%"></b></div><em>3% → 5%</em></div><div class="cmp"><span>Background</span><div><i style="width:70%"></i><b style="width:56%"></b></div><em>70% → 56%</em></div></div>
+<div><p class="bl">Right answers lost when that feature is blurred (green) vs the same area at random (grey)</p><div class="cmp"><span>Cap</span><div><b style="width:54%"></b><i style="width:11%"></i></div><em>54% (random 11%)</em></div><div class="cmp"><span>Spore surface</span><div><b style="width:40%"></b><i style="width:11%"></i></div><em>40% (random 11%)</em></div><div class="cmp"><span>Stem</span><div><b style="width:28%"></b><i style="width:6%"></i></div><em>28% (random 6%)</em></div></div>
+</div>
+<ul class="facts">
+<li><b>Hottest spot:</b> cap in 41% of photos, spore surface 32%, stem 10%, background 16%.</li>
+<li><b>Wrong answers aren't from reading the wrong feature.</b> Right answers came from photos showing more cap (15% of the view vs 11%). Most misses are near relatives, e.g. <i>Boletus billieae</i> for <i>Baorangia bicolor</i>.</li>
+<li><b>Rings and volvas: too small to measure yet.</b> A ring showed on 2 photos; bases cover about 2% of the view, smaller than one of the patches Vision sees.</li>
+</ul>
+<p class="note">Diagnostic on 1,320 Vision training photos, each scored with its own record left out (180 colored by hand, 1,140 by the Features model). Vision v1 named 69% right. A check, not a published result.</p>
+<div class="two" style="margin-top:22px">
+<div>
+<div class="lever"><strong>So the lever is the photo</strong><p>Ask for the underside and the base; add feature crops (the stem base for Amanita). Not teaching Vision where to look. Ring and base coloring rounds come first.</p></div>
+</div>
+<ul class="rows">
+<li><b>Ask for the missing view</b><span class="chip c-plan">Planned</span><small>"Add the underside", and for Amanita, "the base".</small></li>
+<li><b>Look-alikes, feature by feature</b><span class="chip c-plan">Planned</span><small><i>Amanita amerivirosa</i> vs <i>Leucoagaricus leucothites</i></small></li>
+<li><b>Feature crops as extra views</b><span class="chip c-dec">Decided 31 Oct</span><small>Beside originals, never instead. Past test: +2.9 points, not significant.</small></li>
+<li><b>Background stays</b><span class="chip c-dec">Decided</span><small>Habitat helps; greying out slips hurt.</small></li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="band" id="v2f">
+<div class="in">
+<h2>Vision → Features</h2>
+<div class="vf">
+<div class="card">
+<span class="chip c-plan">Planned</span>
+<h3>Confusions pick the photos</h3>
+<div class="pair"><span><i>Amanita amerivirosa</i></span><b>⇄</b><span><i>Leucoagaricus leucothites</i></span></div>
+<p>Pairs Vision mixes up go to the front of the coloring queue.</p>
+</div>
+<div class="card">
+<span class="chip c-plan">Draft</span>
+<h3>The genus picks the buttons</h3>
+<p class="bl">Gilled mushroom</p>
+<div class="btns"><span style="--c:#e05a4e">Cap</span><span style="--c:#3f7de0">Gills</span><span style="--c:#4cb85c">Stem</span><span style="--c:#e8c43a">Ring</span><span style="--c:#9a6fd0">Base / volva</span></div>
+<p class="bl">Puffball</p>
+<div class="btns"><span style="--c:#c98a4b">Outer skin</span><span style="--c:#6b5a4a">Spore mass</span><span style="--c:#3fa3a0">Pore at top</span><span style="--c:#a0a0a0">Sterile base</span></div>
+
+</div>
+<div class="card">
+<span class="chip c-plan">Untested</span>
+<h3>One shared model, later</h3>
+<div class="merge"><span>Vision</span><b>+</b><span>Features</span><b>=</b><span class="one">one model</span></div>
+<p>If the Features model works on BioCLIP 2.5's own embeddings.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="rounds">
+<div class="in">
+<h2>Rounds</h2>
+<div class="steps"><div class="step"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 30C10 14 54 14 56 30Z" fill="#e05a4e"/><rect x="10" y="30" width="44" height="5" fill="#3f7de0"/><rect x="27" y="35" width="10" height="23" rx="3" fill="#4cb85c"/></svg><b>People color the features</b><span>on a coloring page, in design</span></div><div class="step"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="10" width="40" height="40" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M18 30l8 8 14-16" fill="none" stroke="hsl(82 53% 45%)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="50" cy="50" r="10" fill="hsl(82 53% 51%)"/><path d="M45 50h10M50 45v10" stroke="#2a2016" stroke-width="3"/></svg><b>Check photos</b><span>known answers score each person</span></div><div class="step"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="24" fill="none" stroke="var(--line)" stroke-width="8"/><path d="M32 8A24 24 0 1 1 9 38" fill="none" stroke="hsl(82 53% 51%)" stroke-width="8"/></svg><b>A round fills</b><span>e.g. 1,000 photos</span></div><div class="step"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M50 26A19 19 0 0 0 15 22" fill="none" stroke="currentColor" stroke-width="4"/><path d="M12 12v12h12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M14 38a19 19 0 0 0 35 4" fill="none" stroke="currentColor" stroke-width="4"/><path d="M52 52V40H40" fill="none" stroke="currentColor" stroke-width="4"/></svg><b>The Features model learns</b><span></span></div><div class="step"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="12" y="24" width="14" height="32" fill="var(--soft)"/><rect x="36" y="14" width="14" height="42" fill="hsl(82 53% 51%)"/></svg><b>Before and after</b><span>stem 69% → 77% (18 Dec)</span></div><div class="step back"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 32h30" stroke="hsl(82 53% 45%)" stroke-width="5"/><path d="M30 24l9 8-9 8" fill="none" stroke="hsl(82 53% 45%)" stroke-width="5"/><circle cx="50" cy="32" r="11" fill="var(--ink)"/></svg><b>Better maps to Vision</b><span>its confusions pick the next round</span></div></div>
+<p class="note" style="margin-top:12px">First phase: a small paid team may do the coloring.</p>
+</div>
+</section>
+
+<section class="band" id="principles">
+<div class="in">
+<h2>How we work</h2>
+<ul class="pr2">
+<li><b>Barcode where it teaches most.</b> Vision picks; DNA decides.</li>
+<li><b>Start from DNA.</b> Names set aside while the tree builds.</li>
+<li><b>Let the methods decide,</b> not a call on every sequence.</li>
+<li><b>Build the structure once.</b> Species level depends on purpose.</li>
+<li><b>Work where IDs fail.</b></li>
+<li><b>Add, never replace.</b></li>
+<li><b>Real output, real numbers.</b> Held-out photos stay sealed.</li>
+<li><b>Check independently.</b> DINOv3 never learned our names.</li>
+<li><b>Research reads, never writes.</b></li>
+</ul>
+</div>
+</section>
+
+<section class="band alt" id="status">
+<div class="in">
+<h2>Where it stands · 18 Dec 2026</h2>
+<p>Collection recommendations are live in the app. The Features work is not built on the Vision site yet. How often the Features model gets each feature right, after today's retrain:</p>
+<div class="bars" id="bars"><div class="bar"><span>Cap</span><div class="t"><div class="f" style="width:89%"></div></div><span class="n">89%</span></div><div class="bar"><span>Gills</span><div class="t"><div class="f" style="width:85%"></div></div><span class="n">85%</span></div><div class="bar"><span>Stem</span><div class="t"><div class="f" style="width:77%"></div><div class="was" style="left:69%"></div></div><span class="n">77%</span><small>up from 69% (dark mark)</small></div><div class="bar"><span>Ring</span><div class="t"><div class="f" style="width:0%"></div></div><span class="n">0%</span></div><div class="bar"><span>Base / volva</span><div class="t"><div class="f" style="width:0%"></div></div><span class="n">0%</span></div></div>
+<p class="note" style="margin-top:12px">Only 40 ring and 91 base squares marked so far: ring and base rounds come first.</p>
+<h3 style="margin-top:24px">Photos marked: 180</h3>
+<div class="groups" id="groups"><div class="g"><span>Gilled</span><div class="t"><div class="f" style="width:100%"></div></div><span class="n">60</span></div><div class="g"><span>Boletes, polypores</span><div class="t"><div class="f" style="width:100%"></div></div><span class="n">60</span></div><div class="g"><span>Crusts, teeth, corals</span><div class="t"><div class="f" style="width:100%"></div></div><span class="n">60</span></div><div class="g"><span>Cups</span><div class="t"><div class="f" style="width:0%"></div></div><span class="n">0</span></div><div class="g"><span>Puffballs</span><div class="t"><div class="f" style="width:0%"></div></div><span class="n">0</span></div><div class="g"><span>Jelly fungi</span><div class="t"><div class="f" style="width:0%"></div></div><span class="n">0</span></div></div>
+<h3 style="margin-top:30px">Do Russula that look alike share DNA? <span class="chip c-run">In progress</span></h3>
+<p>The first test of Vision against the DNA tree: 28,460 photos of 322 Russula species, compared with 7,825 DNA barcodes.</p>
+<h3 style="margin-top:26px">How big is the DNA tree?</h3>
+<div class="funnel">
+<div style="--w:100%"><span>343,836</span> DNA sequences collected</div>
+<div style="--w:64%"><span>220,211</span> usable full barcodes</div>
+<div style="--w:32%"><span>110,872</span> groups in the tree</div>
+</div>
+<p class="note">1 Dec 2026 build. Groups are not species counts. Another 31,771 short barcodes were placed onto the tree. Rebuilt about 20 times since 30 Sep.</p>
+</div>
+</section>
+
+<section class="band" id="credits">
+<div class="in credits">
+<h3>Photo credits</h3>
+<p>Photos from iNaturalist, used under their licences. Colored overlays added by MycoMap.</p>
+<ul>
+<li><i>Pluteus deceptivus</i>, <i>Entoloma setastipes</i>: © Stephen Russell, CC BY-NC</li>
+<li><i>Pluteus longistriatus</i>: © Robert Bosiljevac, CC BY-NC</li>
+<li><i>Laccaria amethystina</i>: © Dwayne Sabine, CC BY-NC</li>
+<li><i>Amanita amerivirosa</i>: © Matthew Rozanoff, CC BY</li>
+<li><i>Daedaleopsis confragosa</i>: Leanne Stacy Reitan, CC0</li>
+<li><i>Boletus edulis</i>: © Elora, CC BY-NC</li>
+<li><i>Lycoperdon perlatum</i>: © Kevin Halgren, CC BY-NC</li>
+</ul>
+</div>
+</section>
+

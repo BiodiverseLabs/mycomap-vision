@@ -10,7 +10,7 @@ const me = (signin: Me["signin"], user: Me["user"]): Me => ({ signin, user });
 const someone = { id: "7", name: "Ann" };
 
 test("the public menu leads with the tool and how to help; the numbers sit under Research", () => {
-  assert.deepEqual(PUBLIC_NAV.map((n) => n.label), ["Identify", "How it works", "Get involved"]);
+  assert.deepEqual(PUBLIC_NAV.map((n) => n.label), ["Identify", "How it works", "Where it fits", "Get involved"]);
   assert.ok(researchNav(me("identify", null)).some((n) => n.href === "/research/results"));
 });
 
@@ -353,8 +353,9 @@ test("a signed-out visitor reads the API page and the whole Research section, an
   }
   assert.equal(mustSignIn(visitor, "/feedback"), false, "Human Feedback, read-only");
   assert.equal(mustSignIn(visitor, "/about"), false, "How it works, open to anyone");
+  assert.equal(mustSignIn(visitor, "/where-it-fits"), false, "Where it fits, open to anyone");
   assert.equal(mustSignIn(visitor, "/get-involved"), false, "Get involved, open to anyone");
-  for (const page of ["/get-involvedx", "/aboutx", "/feedbackx", "/researchx"]) {
+  for (const page of ["/get-involvedx", "/aboutx", "/where-it-fitsx", "/feedbackx", "/researchx"]) {
     assert.equal(mustSignIn(visitor, page), true, page);
   }
 });
