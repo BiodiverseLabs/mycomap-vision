@@ -97,10 +97,10 @@ export function WhereItFits({ urls }: { urls: Record<string, string> }) {
 /* ------------------------------------------------------------------ hero */
 
 const WINS = [
-  { icon: <PiggyBank className="h-[18px] w-[18px]" />, title: "Fewer wasted barcodes", text: "Money goes to finds that add something." },
-  { icon: <TrendingUp className="h-[18px] w-[18px]" />, title: "A steeper species curve", text: "More species for each barcode." },
-  { icon: <Sparkles className="h-[18px] w-[18px]" />, title: "Faster discovery", text: "New species reach the lab sooner." },
-  { icon: <Map className="h-[18px] w-[18px]" />, title: "Faster range maps", text: "Atlas learns where species live." },
+  { icon: <PiggyBank className="h-[18px] w-[18px]" />, title: "Fewer common barcodes", text: "Money goes to the most important finds." },
+  { icon: <TrendingUp className="h-[18px] w-[18px]" />, title: "A steeper accumulation curve", text: "Increased rate of discovery." },
+  { icon: <Sparkles className="h-[18px] w-[18px]" />, title: "Faster decisions", text: "New species reach the lab sooner." },
+  { icon: <Map className="h-[18px] w-[18px]" />, title: "Quick range assessment", text: "To expand Atlas boundaries." },
 ];
 
 function Hero() {
@@ -213,14 +213,14 @@ function CollectOrSkip() {
 function AccumulationCurve() {
   return (
     <svg viewBox="0 0 440 280" role="img" className="block h-auto w-full" fontFamily={FONT}
-         aria-label="Illustration: species found against barcodes paid for. Barcoding the finds Vision recommends climbs faster than barcoding every find.">
+         aria-label="Illustration: species found against collections made. Barcoding the finds Vision recommends climbs faster than barcoding every find.">
       <path d="M50 20V240H420" fill="none" stroke={MUTED} strokeWidth="2" />
       <path d="M50 240C120 150 200 110 410 80" fill="none" stroke={ARROW} strokeWidth="3.5" strokeDasharray="8 6" />
       <path d="M50 240C100 110 180 55 410 30" fill="none" stroke={GREEN} strokeWidth="4.5" />
       <g fontSize="15">
         <text x="408" y="52" textAnchor="end" fontWeight="600" fill={GDEEP}>barcode what Vision recommends</text>
         <text x="408" y="104" textAnchor="end" fill={MUTED}>barcode every find</text>
-        <text x="235" y="266" textAnchor="middle" fill={BODY}>barcodes paid for</text>
+        <text x="235" y="266" textAnchor="middle" fill={BODY}>Collections made</text>
         <text x="36" y="130" textAnchor="middle" transform="rotate(-90 36 130)" fill={BODY}>species found</text>
       </g>
     </svg>
