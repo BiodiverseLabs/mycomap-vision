@@ -244,6 +244,109 @@ def test_the_grid_saves_and_loads(tmp_path):
     assert site_life.Places.load(tmp_path / "p.npz").at(39.7, -86.2) == "IN"
 
 
+# --- the state from boundary files (Census counties, StatCan census divisions) ---------------
+
+def polygon(code, *ring):
+    """A boundary feature as the files give it: lng, lat pairs, the ring closed."""
+    return {"stateCode": code, "geometry": {"type": "Polygon",
+                                            "coordinates": [[*map(list, ring), list(ring[0])]]}}
+
+
+# Delaware and New Jersey, roughly, with the river and bay between them.
+DE = polygon("DE", (-75.80, 38.45), (-75.03, 38.45), (-75.03, 38.80), (-75.40, 39.30),
+             (-75.55, 39.80), (-75.80, 39.80))
+NJ = polygon("NJ", (-74.95, 38.95), (-74.00, 38.95), (-74.00, 40.50), (-75.10, 40.50),
+             (-75.40, 39.75), (-75.30, 39.40))
+BAY = {"DE": "Delaware", "NJ": "New Jersey", "PA": "Pennsylvania"}
+DOVER, BETHANY_BEACH, CAPE_MAY = (39.16, -75.52), (38.5349, -75.0544), (38.94, -74.91)
+
+
+def bay_places(*features, **kw):
+    return site_life.build_places_from_boundaries(features, BAY, lat0=38.0, lat1=41.0,
+                                                  lng0=-77.0, lng1=-73.0, **kw)
+
+
+def test_a_border_cell_goes_to_the_state_holding_its_centre():
+    # Two states sharing a slanted border: each cell goes by which side its centre is on.
+    west = polygon("PA", (-76.0, 39.0), (-75.0, 39.0), (-75.6, 40.0), (-76.0, 40.0))
+    east = polygon("NJ", (-75.0, 39.0), (-74.0, 39.0), (-74.0, 40.0), (-75.6, 40.0))
+    places = bay_places(west, east, reach=0)
+    step = places.step
+    checked = 0
+    for lat in (39.13, 39.41, 39.77):
+        i =int(np.floor((lat - places.lat0) / step))
+        centre_lat = places.lat0 + (i + .5) * step
+        border = -75.0 - 0.6 * (centre_lat - 39.0)
+        for j in range(int((-75.9 - places.lng0) / step), int((-74.1 - places.lng0) / step)):
+            centre = places.lng0 + (j + .5) * step
+            if abs(centre - border) < 1e-9:
+                continue
+            want = "PA" if centre < border else "NJ"
+            assert places.at(centre_lat, centre) == want, (centre_lat, centre)
+            checked += 1
+    assert checked > 200
+    assert places.at(39.5, -75.31) == "PA" and places.at(39.5, -75.29) == "NJ", "0.01 degree either side"
+
+
+def test_a_state_with_few_records_keeps_its_own_land_which_the_records_grid_gives_away():
+    # Like Delaware: a dozen records up by Wilmington, New Jersey's many along the bay.
+    records = ([(39.74, -75.60, "Delaware")] * 12
+               + [(39.00 + 0.05 * k, -74.95 + 0.02 * (k % 3), "New Jersey") for k in range(20)]
+               + [(39.30 + 0.02 * k, -75.27, "New Jersey") for k in range(10)])
+    old = site_life.build_places(records, BAY)
+    assert old.at(*DOVER) == "NJ" and old.at(*BETHANY_BEACH) == "NJ", "the records grid's mistake"
+    new = bay_places(DE, NJ)
+    assert new.at(*DOVER) == "DE" and new.at(*BETHANY_BEACH) == "DE"
+    assert new.at(39.74, -75.60) == "DE" and new.at(*CAPE_MAY) == "NJ"
+
+
+def test_water_takes_the_nearest_state_within_reach_and_nothing_beyond_it():
+    west = polygon("PA", (-77.0, 39.0), (-76.5, 39.0), (-76.5, 39.5), (-77.0, 39.5))
+    east = polygon("NJ", (-75.5, 39.0), (-75.0, 39.0), (-75.0, 39.5), (-75.5, 39.5))
+    places = bay_places(west, east, step=0.1, reach=3)
+    assert places.at(39.25, -76.35) == "PA", "two cells out into the water"
+    assert places.at(39.25, -75.65) == "NJ", "two cells out the other side"
+    assert places.at(39.25, -76.0) is None, "five cells from either shore"
+    assert places.at(39.25, -74.75) == "NJ" and places.at(39.25, -74.45) is None, "beyond reach"
+    assert places.at(39.25, -73.05) is None, "the grid's far edge is not next to its near one"
+    assert places.at(39.25, -77.5) is None, "off the grid"
+
+
+def test_a_state_code_not_in_the_list_is_skipped():
+    pr = polygon("PR", (-74.6, 40.0), (-74.0, 40.0), (-74.0, 40.5), (-74.6, 40.5))
+    places = bay_places(DE, pr, reach=5)
+    assert "PR" not in places.codes
+    assert places.at(40.25, -74.3) is None
+    assert places.at(*DOVER) == "DE"
+
+
+def test_the_boundary_grid_keeps_its_0_02_step_and_sources_through_save_and_load(tmp_path):
+    places = bay_places(DE, NJ, sources=["counties.json.gz sha256:abc: public domain"])
+    places.save(tmp_path / "p.npz")
+    got = site_life.Places.load(tmp_path / "p.npz")
+    assert got.step == pytest.approx(0.02) == site_life.BOUNDARY_STEP
+    assert got.grid.shape == places.grid.shape == (150, 200)
+    assert got.at(*DOVER) == "DE" and got.at(*CAPE_MAY) == "NJ"
+    assert got.sources == ["counties.json.gz sha256:abc: public domain"]
+    # A grid saved before sources were kept still loads.
+    np.savez_compressed(tmp_path / "old.npz", lat0=38.0, lng0=-77.0, step=0.02,
+                        codes=np.array(places.codes), grid=places.grid)
+    old = site_life.Places.load(tmp_path / "old.npz")
+    assert old.sources == [] and old.at(*DOVER) == "DE"
+
+
+def test_boundary_files_are_read_gzipped_or_plain_with_their_source_lines(tmp_path):
+    import gzip
+    (tmp_path / "us.json.gz").write_bytes(gzip.compress(json.dumps(
+        {"source": "Census counties (public domain)", "features": [DE]}).encode()))
+    (tmp_path / "ca.json").write_text(json.dumps({"features": [
+        {"properties": {"stateCode": "NJ"}, "geometry": NJ["geometry"]}]}))
+    features, sources = site_life.read_boundaries([tmp_path / "us.json.gz", tmp_path / "ca.json"])
+    assert [f["stateCode"] for f in features] == ["DE", "NJ"]
+    assert sources[0].startswith("us.json.gz sha256:") and sources[0].endswith("Census counties (public domain)")
+    assert sources[1].endswith("no source line")
+
+
 # --- through the website's Identify ---------------------------------------------------------
 
 def test_a_photo_with_no_fungus_is_answered_with_the_general_names(conn, tmp_path, monkeypatch):
@@ -336,10 +439,39 @@ def test_the_places_command_builds_the_grid_from_us_and_canadian_records(conn, t
     names = identifier()
     names.regions = {"IN": "Indiana", "ON": "Ontario"}
     monkeypatch.setattr(life.LifeIdentifier, "load", staticmethod(lambda folder: names))
-    cli.cmd_life(conn, SimpleNamespace(action="places", folder=str(tmp_path)))
+    cli.cmd_life(conn, SimpleNamespace(action="places", folder=str(tmp_path), boundaries=None,
+                                       from_records=True))
     got = site_life.Places.load(tmp_path / site_life.PLACES)
     assert got.at(39.7, -86.2) == "IN" and got.at(43.7, -79.4) == "ON"
     assert got.at(19.4, -99.1) is None, "only US and Canadian records place a state"
+
+
+def test_the_places_command_builds_the_grid_from_boundary_files(conn, tmp_path, monkeypatch, capsys):
+    import gzip
+    from types import SimpleNamespace
+
+    from mycomap_vision import cli
+    pr = polygon("PR", (-66.9, 18.0), (-65.6, 18.0), (-65.6, 18.5), (-66.9, 18.5))
+    files = tmp_path / "boundaries"
+    files.mkdir()
+    (files / "us.json.gz").write_bytes(gzip.compress(json.dumps(
+        {"source": "Census counties (public domain)", "features": [DE, NJ, pr]}).encode()))
+    names = identifier()
+    names.regions = dict(BAY)
+    monkeypatch.setattr(life.LifeIdentifier, "load", staticmethod(lambda folder: names))
+    with pytest.raises(SystemExit, match="--boundaries"):
+        cli.cmd_life(conn, SimpleNamespace(action="places", folder=str(tmp_path),
+                                           boundaries=None, from_records=False))
+    assert not (tmp_path / site_life.PLACES).exists(), "no method chosen, nothing written"
+    cli.cmd_life(conn, SimpleNamespace(action="places", folder=str(tmp_path),
+                                       boundaries=[str(files / "us.json.gz")], from_records=False))
+    got = site_life.Places.load(tmp_path / site_life.PLACES)
+    assert got.step == pytest.approx(site_life.BOUNDARY_STEP)
+    assert got.at(*DOVER) == "DE" and got.at(*BETHANY_BEACH) == "DE" and got.at(*CAPE_MAY) == "NJ"
+    assert got.at(18.2, -66.3) is None and "PR" not in got.codes
+    assert "Census counties (public domain)" in got.sources[0]
+    out = capsys.readouterr().out
+    assert "skipped" in out and "PR" in out
 
 
 def test_the_names_are_compared_after_the_model_is_free_not_while_others_wait(

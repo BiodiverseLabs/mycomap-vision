@@ -1096,18 +1096,32 @@ def cmd_life(conn, args) -> None:
             raise SystemExit("build needs --measured, the ecology-names folder")
         print(life.build(Path(args.measured), Path(args.folder), args.list))
         return
+    if args.action == "places" and bool(args.boundaries) == bool(args.from_records):
+        raise SystemExit("places needs --boundaries FILE [FILE ...] (the US county and "
+                         "Canadian census-division files, docs/life.md), or --from-records")
     identifier = life.LifeIdentifier.load(Path(args.folder))
     if args.action == "places":
-        # The website's state or province for a place (site_life.py), from the reference
-        # records' own states: points and state names only, nothing about anyone.
+        # The website's state or province for a place (site_life.py). From boundary files
+        # (US Census counties, StatCan census divisions); --from-records keeps the old grid
+        # from the reference records' own states, which misplaces states with few records.
         from . import site_life
-        points = conn.execute(
-            "SELECT latitude, longitude, state FROM records WHERE latitude IS NOT NULL "
-            "AND longitude IS NOT NULL AND state IS NOT NULL AND country IN ('US', 'CA')")
-        places = site_life.build_places(points, identifier.regions)
+        if args.boundaries:
+            features, sources = site_life.read_boundaries(args.boundaries)
+            skipped = sorted({str(f["stateCode"]) for f in features} - set(identifier.regions))
+            places = site_life.build_places_from_boundaries(features, identifier.regions,
+                                                            sources=sources)
+            for line in sources:
+                print(f"from {line}")
+            if skipped:
+                print(f"skipped (not in the list's states and provinces): {', '.join(skipped)}")
+        else:
+            points = conn.execute(
+                "SELECT latitude, longitude, state FROM records WHERE latitude IS NOT NULL "
+                "AND longitude IS NOT NULL AND state IS NOT NULL AND country IN ('US', 'CA')")
+            places = site_life.build_places(points, identifier.regions)
         places.save(Path(args.folder) / site_life.PLACES)
         print(f"{site_life.PLACES}: {int((places.grid > 0).sum()):,} cells of "
-              f"{places.grid.size:,} have a state or province")
+              f"{places.grid.size:,} have a state or province ({places.step} degree cells)")
         return
     print({**identifier.card, "states and provinces": len(identifier.regions)})
 
@@ -2889,12 +2903,18 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("life", help="names for anything living (life.py): make the folder "
                        "MV_LIFE_DIR names, or show one")
     p.add_argument("action", choices=["build", "show", "places"],
-                   help="places: the website's state or province grid from the reference "
-                        "records (site_life.py), into the folder")
+                   help="places: the website's state or province grid (site_life.py), into "
+                        "the folder, from --boundaries (or --from-records)")
     p.add_argument("folder")
     p.add_argument("--measured", help="build: data/ecology-names, the measurement's own folder")
     p.add_argument("--list", choices=["here", "full"], default="here",
                    help="build: species recorded in the US or Canada (default), or every name")
+    p.add_argument("--boundaries", nargs="+", metavar="FILE",
+                   help="places: boundary files whose features carry stateCode, e.g. US Census "
+                        "counties and StatCan census divisions (docs/life.md)")
+    p.add_argument("--from-records", action="store_true",
+                   help="places: the old grid from the reference records' own states (wrong "
+                        "where a state has few records; a fallback only)")
 
     p = sub.add_parser("fungus-gate", help="the not-a-fungus gate in front of Identify: build "
                        "its BioCLIP 2 text vectors with thresholds (tune them on DEV only), or "
