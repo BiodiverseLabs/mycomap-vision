@@ -168,7 +168,7 @@ def test_every_example_shows_the_live_model_card():
     assert (second["id"], second["default"]) == ("v1", False)
     assert "beta" not in text, "v2 is the default"
     assert '"confident_at": 0.7' in models["response"]
-    assert '"runner_up_below": 0.2' in models["response"], "the species rule (2026-10-18)"
+    assert '"lead_at_least": 0.3' in models["response"], "the species rule (2026-12-20)"
     assert apidocs.ANSWER_EXAMPLE["model"] == apidocs.LIVE_MODEL
 
 
@@ -181,7 +181,7 @@ def test_the_outline_makes_no_pre_v1_claim_about_calibration_or_the_gate():
     assert "92" not in rows["confident"] and "%" not in rows["confident"]
     assert "calibrated on v1's validation split" in rows["confident"]
     assert "0.70" in rows["confident"]                       # genus, family, species outright
-    # Species also at 0.50 with the next below 0.20 (Steve, 2026-10-18).
-    assert "0.50" in rows["confident"] and "below 0.20" in rows["confident"]
-    assert "2026-10-18" in rows["confident"] and "confident_rule" in rows["confident"]
+    # Species also when leading the next by 0.30 (Steve, 2026-12-20).
+    assert "leading the next species by at least 0.30" in rows["confident"]
+    assert "2026-12-20" in rows["confident"] and "confident_rule" in rows["confident"]
     assert "below 0.60" in rows["gate"] and "0.70" not in rows["gate"]

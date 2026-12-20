@@ -988,8 +988,8 @@ def decisions(rows: list[dict]) -> dict:
     """How often a rule calls the top name, and how often it is then right (Steve,
     2026-11-29), from the frozen answers alone:
       settled  Vision's answer headline and the API's `confident` (settled.py): species at
-               SETTLED_AT outright, or SPECIES_SETTLED_MIN with the next below
-               SPECIES_RUNNER_UP_MAX; genus at SETTLED_AT.
+               SETTLED_AT outright, or a lead of SPECIES_LEAD_MIN over the next;
+               genus at SETTLED_AT.
       sure     the collection rules' (SURE_TOP, next below SURE_NEXT); at genus only for the
                rows not sure at species, as the rules read it.
     Aggregates only."""

@@ -9,11 +9,11 @@ import { coverageWords } from "@/lib/publicView";
 /** A rank counts as settled when its top name reaches this calibrated chance (Steve,
  *  2026-10-11). */
 export const SETTLED = 0.7;
-/** A species also counts as settled at this chance... (Steve, 2026-10-18: one rule with
- *  the app and .org collection importance) */
-export const SPECIES_SETTLED_MIN = 0.5;
-/** ...when the runner-up species is below this. */
-export const SPECIES_RUNNER_UP_MAX = 0.2;
+/** A species also counts as settled when it leads the runner-up species by this, at any
+ *  chance (Steve, 2026-12-20; was 50% with the runner-up below 20%, 2026-10-18). */
+export const SPECIES_LEAD_MIN = 0.3;
+/** Chances are floats: 0.62 - 0.32 is 0.2999...; a lead this close to the line is on it. */
+const LEAD_EPS = 1e-9;
 /** From one photo a species is settled only at this (Steve, 2026-11-29; settled.py). */
 export const ONE_PHOTO_SPECIES_MIN = 0.9;
 
@@ -21,13 +21,14 @@ export const ONE_PHOTO_SPECIES_MIN = 0.9;
  * Whether a rank's top name is settled: the one rule behind the headline. The server holds
  * the same rule (settled.py) for the API's `confident` flags and its "the genus looks
  * settled" hint; tests/data/settled_rule_cases.json is the case table both are tested on.
- * `runnerUp`: the best other name's chance at that rank, null when there is none.
+ * `runnerUp`: the best other name's chance at that rank, null when there is none (the lead
+ * is then `top` itself).
  */
 export function isSettled(rank: Rank, top: number | null, runnerUp: number | null, photos?: number | null): boolean {
   if (rank === "species" && photos === 1 && top != null) return top >= ONE_PHOTO_SPECIES_MIN;
   if (top == null) return false;
   if (top >= SETTLED) return true;
-  return rank === "species" && top >= SPECIES_SETTLED_MIN && (runnerUp == null || runnerUp < SPECIES_RUNNER_UP_MAX);
+  return rank === "species" && top - (runnerUp ?? 0) >= SPECIES_LEAD_MIN - LEAD_EPS;
 }
 
 /** At most this many names are listed as still in play. */

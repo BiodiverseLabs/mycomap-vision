@@ -10,9 +10,11 @@ Two adjustments, species only, applied where the chances are made (identify._ran
 ranked names, the likely names' stated chances, a named record's position and the nightly
 answers all agree):
 
-  cap      a species with a single reference record never reads above SINGLE_CAP (0.49):
-           below the settled rule's 0.50, so it is never the answer headline, the API's
-           `confident`, or "sure" in mycomap.org's collection rules.
+  cap      a species with a single reference record never reads above SINGLE_CAP (0.49).
+           Until 2026-12-20 that kept it under the settled rule's 0.50, so it was never the
+           answer headline or the API's `confident`. Since then (settled.py: a 30-point lead
+           over the next species at any chance) it can be, when nothing else comes within
+           30 points; the "single DNA-verified specimen" hint still says so.
   depth    each candidate's chance times its reference band's factor, fitted on the
            comparison's held-out records (evaluate.py: fit_depth) so a band's chances
            average what that band actually gets right; never above 1. Until a comparison

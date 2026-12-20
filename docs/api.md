@@ -258,8 +258,8 @@ is set (§9), mycomap.org's server key and developer keys `MV_DEFAULT_BACKBONE`'
              "reference": {"records": 169129, "species": 17854, "photos": 684135},
              "ranks": ["species", "genus", "family", "order", "class", "phylum"],
              "confident_at": 0.7,
-             "confident_rule": {"species": {"outright": 0.7, "min": 0.5,
-                                            "runner_up_below": 0.2},
+             "confident_rule": {"species": {"outright": 0.7, "lead_at_least": 0.3,
+                                            "one_photo": 0.9},
                                 "genus": 0.7, "family": 0.7},
              "likely_coverage": {"species": 0.8, "genus": 0.9, "family": 0.91}}],
  "limits": {"max_photos": 10, "max_file_mb": 25, "max_request_mb": 80, "top_k_max": 10,
@@ -431,9 +431,14 @@ model's result, not a `results` list.
   top name when the gate verdict is `fungus` and the name is settled:
   - **genus and family**: calibrated `confidence` **≥ 0.70** (Steve's rule for the
     website's answer headline, 2026-10-11);
-  - **species**: `confidence` **≥ 0.70** outright, **or ≥ 0.50 with the runner-up species
-    below 0.20** (strictly). The runner-up is the best other species the answer lists, in
-    `ranks.species` or `likely.species` (so it is seen at `top_k` 1 too). Changed by
+  - **species**: `confidence` **≥ 0.70** outright, **or at least 0.30 above the runner-up
+    species**, at any confidence (Steve, 2026-12-20: Entoloma sp. 'IA01' at 0.49 with the
+    next at 0.02 headlined only its genus). The runner-up is the best other species the
+    answer lists, in `ranks.species` or `likely.species` (so it is seen at `top_k` 1 too);
+    with none, the lead is the top's own confidence. `confident_rule.species.lead_at_least`
+    replaces `min` and `runner_up_below`. Every species the 2026-10-18 rule below settled
+    has a lead of 0.30 or more, so the change only adds `confident` species.
+    From 2026-10-18 to 2026-12-20 it was **≥ 0.50 with the runner-up below 0.20**. Changed by
     Steve, 2026-10-18: one rule with the app and .org collection importance (the app's
     Vision card "likely" and mycomap.org's collection-importance "sure" use the same
     numbers). Before, species needed 0.70 like the other ranks, so a species at 0.62 with
@@ -445,7 +450,8 @@ model's result, not a `results` list.
     top answer was right under a third of the time); the genus or family is then the
     answer. And a species' `confidence` stands only as far as its references carry it
     (src/mycomap_vision/thinref.py): a species with a single reference record never reads
-    above 0.49, so it is never `confident`, and each band of reference counts (1, 2-4,
+    above 0.49 (until 2026-12-20 that meant never `confident`; under the 30-point lead rule
+    it is `confident` when no other species comes within 0.30 of it), and each band of reference counts (1, 2-4,
     5-19, 20-99, 100+) is scaled by a factor fitted on the comparison's held-out records
     (`min(1, right share / mean confidence)`, at least 30 records a band). Until a
     comparison has fitted the factors only the cap applies. Which names are in a `likely`
