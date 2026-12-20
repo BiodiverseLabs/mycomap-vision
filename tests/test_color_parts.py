@@ -87,27 +87,74 @@ def test_with_an_exclude_point_sam_gets_every_exclude_point_and_returns_one_mask
     assert not m[12, :].any() and m.sum() < square(20, 15, 6).sum()
 
 
+def test_a_drag_keeps_its_points_sixth_and_is_refused_when_malformed():
+    c = cp.parse_click([0.1, 0.2, 1, 0, 1, [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]]])
+    assert c.path == ((0.1, 0.2), (0.3, 0.4), (0.5, 0.6)) and c.grow == 1
+    assert cp.parse_click(c.saved()) == c and c.saved()[:5] == [0.1, 0.2, 1, 0, 1]
+    assert len(cp.parse_click([0.1, 0.2, 1, 0]).saved()) == 5          # a click has no sixth
+    for bad in ([0.1, 0.2, 1, 0, 0, [[0.1, 0.2]]],                     # one point is a click
+                [0.1, 0.2, 1, 0, 0, [[0.1, 0.2]] * (cp.MAX_STROKE_POINTS + 1)],
+                [0.1, 0.2, 0, None, 0, [[0.1, 0.2], [0.3, 0.4]]],     # no exclude drags
+                [0.1, 0.2, 1, 0, 0, [[0.1, 0.2], [1.3, 0.4]]],
+                [0.1, 0.2, 1, 0, 0, [[0.1, 0.2], "x"]]):
+        with pytest.raises(cp.BadClicks):
+            cp.parse_click(bad)
+
+
+def test_a_drag_along_a_stem_colors_sam_s_small_mask_at_every_point_joined():
+    # Steve 2026-12-20: SAM catches only a piece of a see-through stem from one click.
+    sam = FakeSam()
+    drag = cp.Click(0.25, 0.5, 1, 0, 0, ((0.25, 0.5), (0.5, 0.5), (0.75, 0.5)))
+    m = cp.part_mask(sam, W, H, [drag])
+    assert m.sum() == 3 * 25                                   # three small squares, joined
+    assert all(multi for _, _, multi in sam.calls[-3:])
+    for x in (10, 20, 30):
+        assert m[15, x]
+    # Fill works on the drag as a whole: one ladder, starting on the joined mask.
+    rungs, at = cp.ladder(sam, W, H, [drag], 0)
+    assert rungs[at].area == 75 and rungs[at + 1].area > 75 and rungs[at - 1].area < 75
+    # With an exclude point every point goes to SAM with it, as one mask each.
+    cp.part_mask(sam, W, H, [drag, cp.Click(0.5, 0.2, 0, None)])
+    assert [labs for _, labs, _ in sam.calls[-3:]] == [[1, 0]] * 3
+
+
 def test_a_part_is_the_union_of_its_include_clicks():
     sam = FakeSam()
     m = cp.part_mask(sam, W, H, [cp.Click(0.2, 0.3, 1, 0), cp.Click(0.8, 0.7, 1, 0)])
     assert m.sum() == 50
 
 
-def test_the_fast_grow_is_exactly_a_square_window_max():
+def test_fill_grows_and_shrinks_by_a_round_disc_not_a_square_block():
+    # Steve 2026-12-20: "ok do round". Checked against every pixel's true distance.
     rng = np.random.default_rng(0)
     for _ in range(150):
         h, w = (int(v) for v in rng.integers(1, 25, 2))
         r = int(rng.integers(1, 9))
         m = rng.random((h, w)) < 0.1
-        p = np.pad(m, r)
-        ref = np.array([[p[y:y + 2 * r + 1, x:x + 2 * r + 1].any() for x in range(w)]
-                        for y in range(h)]).reshape(h, w)
-        assert (cp.dilate(m, r) == ref).all(), (h, w, r)
+        ys, xs = np.nonzero(m)
+        yy, xx = np.mgrid[:h, :w]
+        d2 = (np.min((yy[..., None] - ys) ** 2 + (xx[..., None] - xs) ** 2, axis=-1)
+              if len(ys) else np.full((h, w), 10 ** 6))
+        assert (cp.dilate(m, r) == (d2 <= r * r)).all(), (h, w, r)
+        # shrinking: a pixel stays when no "not mask" pixel (the photo's edge included) is in r
+        out = ~np.pad(m, 1)
+        oy, ox = np.nonzero(out)
+        py, px = np.mgrid[:h + 2, :w + 2]
+        e2 = np.min((py[..., None] - oy) ** 2 + (px[..., None] - ox) ** 2, axis=-1)[1:-1, 1:-1]
+        assert (cp.erode(m, r) == (e2 > r * r)).all(), (h, w, r)
+        fill = cp.Fill(m, 8)
+        for g in (-2, -1, 0, 1, 2):
+            assert (fill.at(g, 3) == cp.grown(m, g, 3)).all(), (h, w, r, g)
+    # A one-pixel line grown by 3 is a rounded band, not a 7-wide box: no square corners.
+    line = np.zeros((20, 20), bool)
+    line[10, 10] = True
+    g = cp.dilate(line, 3)
+    assert g.sum() == 29 and not g[7, 7] and g[7, 10] and g[10, 7]
 
 
 def test_growing_and_shrinking_count_outside_the_photo_as_outside_the_mask():
     m = square(5, 5, 2, 20, 20)
-    assert cp.grown(m, 1, 1).sum() == 49 and cp.grown(m, -1, 1).sum() == 9
+    assert cp.grown(m, 1, 1).sum() == 45 and cp.grown(m, -1, 1).sum() == 9
     edge = np.zeros((10, 10), bool)
     edge[:, :3] = True                     # touches the photo's edge
     assert cp.erode(edge, 1)[:, 0].sum() == 0

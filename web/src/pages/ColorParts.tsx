@@ -3,8 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { ApiError, colorPartsApi, type PartsMask, type PartsPhoto, type PartsQueue, type PartsSaved,
          type PartsState } from "@/lib/api";
-import { addClick, CHIPS, checkRowText, fillLine, fillPct, fmt, guessLine, guessPixels, hexRgb,
-         photoPoint, saveMessage, stepFill, undo, type Clicks } from "@/lib/colorParts";
+import { addClick, addStroke, CHIPS, checkRowText, DRAG_MIN_PX, fillLine, fillPct, fmt, guessLine,
+         guessPixels, hexRgb, photoPoint, saveMessage, stepFill, strokePoints, undo, type Clicks,
+         type Point } from "@/lib/colorParts";
 
 // Color the parts (Steve, 2026-12-19; docs/color-the-parts.md): the third Human Feedback tab,
 // staff only for now. Laid out as the design mockup: the round bar, the photo with Vision's guess
@@ -20,6 +21,7 @@ const BTN = "min-h-[38px] rounded-lg border border-[#d6c8b7] bg-white px-3 py-1.
 const PILL_ON = "border-[#4f7d1c] bg-[#eef7e2] font-bold text-[#2f4d10]";
 const GUESS_ALPHA = 105;     // Vision's guess: faint, under the person's colors
 const MINE_ALPHA = 150;
+const STROKE_SPACING = 0.03;   // a drag's points, about 3% of the photo apart
 
 type Tone = "info" | "good" | "warn";
 const WARMING = "Getting SAM ready for this photo (a few seconds)…";
@@ -81,6 +83,9 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
   const [saved, setSaved] = useState<PartsSaved | null>(null);
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
+  // A press on the photo: a click, or a drag along the part when it moves far enough.
+  const press = useRef<{ pts: Point[]; sx: number; sy: number; far: boolean; shift: boolean } | null>(null);
+  const [dragPath, setDragPath] = useState<Point[] | null>(null);
   const [expertLayers, setExpertLayers] = useState<{ yours: HTMLCanvasElement[]; expert: HTMLCanvasElement[] } | null>(null);
 
   const say = (text: string, tone: Tone = "info") => setMsg({ text, tone });
@@ -140,10 +145,20 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
     }
     for (const m of Object.values(masks)) x.drawImage(m, 0, 0, cv.width, cv.height);
     const dot = Math.max(5, Math.round(cv.width / 140));
+    const line = (pts: Point[], color: string) => {
+      x.lineCap = "round"; x.lineJoin = "round";
+      for (const [wid, col] of [[dot * 0.9, "#fff"], [dot * 0.45, color]] as const) {
+        x.beginPath();
+        pts.forEach(([px, py], i) => (i ? x.lineTo(px * cv.width, py * cv.height) : x.moveTo(px * cv.width, py * cv.height)));
+        x.lineWidth = wid; x.strokeStyle = col; x.stroke();
+      }
+    };
     for (const [p, cs] of Object.entries(clicks)) {
-      for (const [cx, cy, lab] of cs) {
+      for (const [cx, cy, lab, , , path] of cs) {
         const X = cx * cv.width, Y = cy * cv.height;
-        if (lab === 1) {
+        if (path) {
+          line(path, colors[p] ?? "#000");
+        } else if (lab === 1) {
           x.beginPath(); x.arc(X, Y, dot, 0, 7); x.fillStyle = "#fff"; x.fill();
           x.lineWidth = dot * 0.6; x.strokeStyle = colors[p] ?? "#000"; x.stroke();
         } else {
@@ -153,7 +168,8 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
         }
       }
     }
-  }, [img, photo, masks, clicks, showGuess, hideAll, guessCanvas, colors]);
+    if (dragPath) line(dragPath, colors[part] ?? "#000");
+  }, [img, photo, masks, clicks, showGuess, hideAll, guessCanvas, colors, dragPath, part]);
 
   /** Ask SAM for a part's mask from its clicks, and keep its Fill ladder. */
   const remask = async (p: string, cs: Clicks[string] | undefined) => {
@@ -179,10 +195,48 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
     }
   };
 
-  const onPhotoClick = async (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!photo || busy || saved) return;
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!photo || busy || saved || e.button !== 0) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* keep the drag without it */ }
     const { x, y } = photoPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
-    const cut = e.shiftKey || exclude;
+    press.current = { pts: [[x, y]], sx: e.clientX, sy: e.clientY, far: false, shift: e.shiftKey };
+  };
+
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pr = press.current;
+    if (!pr) return;
+    const { x, y } = photoPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    pr.pts.push([x, y]);
+    if (!pr.far && Math.hypot(e.clientX - pr.sx, e.clientY - pr.sy) >= DRAG_MIN_PX) pr.far = true;
+    // Cut out stays a click: a drag only colors.
+    if (pr.far && !(pr.shift || exclude)) setDragPath(pr.pts.slice());
+  };
+
+  const onUp = async () => {
+    const pr = press.current;
+    press.current = null;
+    setDragPath(null);
+    if (!pr || !photo || busy || saved) return;
+    const cut = pr.shift || exclude;
+    const pts = pr.far && !cut ? strokePoints(pr.pts, STROKE_SPACING, 0) : null;
+    if (pts) await placeStroke(pts);
+    else await placeClick(pr.pts[0][0], pr.pts[0][1], cut);
+  };
+
+  const placeStroke = async (pts: Point[]) => {
+    const got = addStroke(clicks, part, pts);
+    setHideAll(false);
+    setClicks(got.clicks);
+    setHistory((h) => [...h, part]);
+    if (!samReady) say("SAM is reading this photo; the first one takes a few seconds…");
+    const m = await remask(part, got.clicks[part]);
+    if (m) {
+      say(`${labels[part]}: colored along your drag (${m.area.toLocaleString("en-US")} pixels). `
+        + "Too little or too much? Press \u2212 or + above.");
+    }
+  };
+
+  const placeClick = async (x: number, y: number, cut: boolean) => {
     const got = addClick(clicks, part, x, y, cut);
     if ("error" in got) { say(got.error, "warn"); return; }
     setHideAll(false);
@@ -344,8 +398,10 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
               </div>
 
               <div className="relative bg-[#1d1a17]">
-                <canvas ref={canvas} onClick={onPhotoClick} data-testid="parts-photo"
-                        aria-label="The photo. Click a part to color it with the part picked on the right."
+                <canvas ref={canvas} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
+                        onPointerCancel={() => { press.current = null; setDragPath(null); }}
+                        data-testid="parts-photo" style={{ touchAction: "none" }}
+                        aria-label="The photo. Click a part, or drag along it, to color it with the part picked on the right."
                         className={`mx-auto block h-auto max-h-[62vh] w-auto max-w-full ${busy ? "cursor-progress" : "cursor-crosshair"}`} />
                 {!img && <div className="flex h-72 items-center justify-center text-sm text-white/70">Loading the photo…</div>}
               </div>
@@ -382,7 +438,7 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
         <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
           <section aria-label="Parts" className={`${CARD} p-4`}>
             <h2 className={`mb-1 font-display text-base font-bold ${INK}`}>1. Pick a part · 2. Click it in the photo</h2>
-            <p className={`mb-3 text-[13px] ${MUTED}`}>One click is usually enough: the mask follows the part's edge. Not sure what it is? Use "Not sure".</p>
+            <p className={`mb-3 text-[13px] ${MUTED}`}>One click is usually enough: the mask follows the part's edge. A thin or see-through stem: drag along it. Not sure what it is? Use "Not sure".</p>
             <div className="grid grid-cols-2 gap-1.5">
               {state.parts.map((p) => (
                 <button key={p.code} type="button" aria-pressed={part === p.code} onClick={() => setPart(p.code)}
@@ -398,8 +454,9 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
               <p className="mt-2 leading-snug">
                 Cap: the top surface. Gills, pores or other spore surface: the underside. Ring: the skirt on the stem.
                 Base: the bulb, cup or volva at the bottom. Leave the ground and hands uncolored. If a mask takes too
-                much or too little, press &minus; or + to shrink or grow it. Shift-click (or Cut out) cuts a piece out
-                of the part you're on.
+                much or too little, press &minus; or + to shrink or grow it. A thin or see-through stem: drag along it
+                from the cap down, and each point along your drag is colored. Shift-click (or Cut out) cuts a piece
+                out of the part you're on.
               </p>
             </details>
           </section>

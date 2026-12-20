@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PartsGuess, PartsSaved } from "./api";
-import { addClick, checkRowText, fillLine, guessLine, guessPixels, norm, stepFill, undo, saveMessage,
+import { addClick, addStroke, strokePoints, MAX_STROKE_POINTS, checkRowText, fillLine, guessLine, guessPixels, norm, stepFill, undo, saveMessage,
          type Clicks } from "./colorParts";
 
 test("every saved click shape reads as [x, y, label, size, grow]", () => {
@@ -73,4 +73,27 @@ test("after Done the message names the parts Vision missed, the check result and
     + "count for less until it's back up.");
   assert.equal(checkRowText({ part: "ring", label: "Ring", result: "missed", iou: 0, instead: "base",
                               instead_label: "Base / volva", tip: "x" }), "missed; you colored it Base / volva");
+});
+
+test("a drag along a stem is evened out into points along it, ends kept, at most 16", () => {
+  const raw: [number, number][] = [[0.5, 0.1], [0.5, 0.15], [0.5, 0.5], [0.52, 0.9]];
+  const pts = strokePoints(raw, 0.1, 0.02)!;
+  assert.deepEqual(pts[0], [0.5, 0.1]);
+  assert.deepEqual(pts[pts.length - 1], [0.52, 0.9]);
+  assert.ok(pts.length >= 8 && pts.length <= 10, String(pts.length));
+  const gaps = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+  assert.ok(Math.max(...gaps) - Math.min(...gaps) < 0.01, "evenly spaced");
+  assert.equal(strokePoints(raw, 0.001, 0.02)!.length, MAX_STROKE_POINTS);
+  assert.equal(strokePoints([[0.5, 0.5], [0.505, 0.5]], 0.1, 0.02), null, "a tiny drag is a click");
+});
+
+test("a drag is one include click holding its points, and Fill keeps them", () => {
+  const pts: [number, number][] = [[0.5, 0.1], [0.5, 0.5]];
+  const { clicks } = addStroke({}, "stem", pts);
+  assert.deepEqual(clicks.stem, [[0.5, 0.1, 1, 0, 0, pts]]);
+  const ladder = { index: 0, at: 0, rungs: [{ size: 0, grow: 0, area: 5 }, { size: 0, grow: 1, area: 9 }] };
+  const up = stepFill(clicks.stem, ladder, 1);
+  assert.ok("clicks" in up);
+  assert.deepEqual(up.clicks[0], [0.5, 0.1, 1, 0, 1, pts]);
+  assert.deepEqual(norm([0.5, 0.1, 1, 0, 1, [[0.5, 0.1], [0.5, 0.5]]]), [0.5, 0.1, 1, 0, 1, pts]);
 });

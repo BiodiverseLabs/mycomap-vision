@@ -199,7 +199,11 @@ def test_a_click_returns_its_mask_and_the_fill_ladder_starting_at_sam_s_small_ma
     c.post("/api/color-parts/mask", json={"photo_key": "inat:1000",
                                           "clicks": [[0.5, 0.5, 1, 0, 0], [0.2, 0.2, 0, None]]})
     assert masker.calls[-1][2] == [1, 0] and masker.calls[-1][3] is False
-    for bad in ([[0.2, 0.2, 0, None]], [[2, 0.5]], []):
+    # A drag: SAM's small mask at each of its points, joined, and saved with its points.
+    drag = [0.25, 0.5, 1, 0, 0, [[0.25, 0.5], [0.75, 0.5]]]
+    r = c.post("/api/color-parts/mask", json={"photo_key": "inat:1000", "clicks": [drag]}).json()
+    assert r["area"] == 2 and r["ladder"]["rungs"][r["ladder"]["at"]]["area"] == 2
+    for bad in ([[0.2, 0.2, 0, None]], [[2, 0.5]], [], [[0.2, 0.2, 1, 0, 0, [[0.2, 0.2]]]]):
         r = c.post("/api/color-parts/mask", json={"photo_key": "inat:1000", "clicks": bad})
         assert r.status_code == 400, bad
 
@@ -211,13 +215,15 @@ def test_done_saves_the_clicks_in_marks_json_shape_and_each_part_s_mask(site):
     assert r.status_code == 400 and "Nothing colored" in r.json()["detail"]
     r = c.post("/api/color-parts/save", json={
         "photo_key": "inat:1000", "note": "two caps",
-        "clicks": {"cap": [[0.5, 0.25, 1, 1, 0]], "stem": [[0.5, 0.75, 1, 1, 0]]}}).json()
+        "clicks": {"cap": [[0.5, 0.25, 1, 1, 0]],
+                   "stem": [[0.5, 0.75, 1, 1, 0, [[0.5, 0.75], [0.5, 0.875]]]]}}).json()
     assert r["saved"] and r["status"] == "done" and r["check"] is None
     assert r["missed_parts"] == ["stem"]           # Vision's guess had no stem there
     assert r["me"]["photos"] == 1 and r["me"]["missed_parts"] == 1
     store = cp.Store(settings.store_path)
     entry = store.export()["leader-1"]["inat:1000"]
-    assert entry["clicks"] == {"cap": [[0.5, 0.25, 1, 1, 0]], "stem": [[0.5, 0.75, 1, 1, 0]]}
+    assert entry["clicks"] == {"cap": [[0.5, 0.25, 1, 1, 0]],
+                               "stem": [[0.5, 0.75, 1, 1, 0, [[0.5, 0.75], [0.5, 0.875]]]]}
     assert entry["note"] == "two caps" and entry["done"] is True and entry["accepted"] is False
     assert set(store.masks("leader-1", "inat:1000")) == {"cap", "stem"}
     assert c.get("/api/color-parts/next").json()["photo"]["photo_key"] == "inat:1001"

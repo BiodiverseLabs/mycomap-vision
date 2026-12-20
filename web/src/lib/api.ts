@@ -1532,10 +1532,10 @@ export const modelKey = (backbone: string, method: string) => `${backbone}/${met
 
 // --- Color the parts (color_parts_api.py; docs/color-the-parts.md) ----------------------------
 
-/** A saved click: [x, y] (round 1), [x, y, label, size], or [x, y, label, size, grow].
- *  x, y are 0-1 of the photo; label 1 include, 0 exclude; size 0-2 = SAM's masks smallest
- *  first (null: SAM's top score); grow = Fill steps. */
-export type PartClick = number[] | (number | null)[];
+/** A saved click: [x, y] (round 1), [x, y, label, size], [x, y, label, size, grow], or a
+ *  drag: [x, y, label, size, grow, [[x, y], ...]]. x, y are 0-1 of the photo; label 1 include,
+ *  0 exclude; size 0-2 = SAM's masks smallest first (null: SAM's top score); grow = Fill steps. */
+export type PartClick = (number | null | [number, number][] | undefined)[];
 
 export interface PartButton { code: string; label: string; color: string }
 

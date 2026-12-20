@@ -11,9 +11,15 @@ the design mockup (canvas artifact `8bc44095`, `project/Main.dc.html`) and the r
 
 - **The coloring screen.** The photo, with Vision's guess drawn faintly under it: the part
   detector's own answer for each of the photo's 32 x 32 patches, never a hand-drawn shape.
-  The person picks a part button, clicks the part, and SAM returns its mask. Shift-click (or
-  the Cut out mode) is an exclude point for the part being colored. Fill - / + step the last
-  click's mask through a ladder: SAM's three masks for the click, grown in 6-pixel steps, kept
+  The person picks a part button, clicks the part, and SAM returns its mask. Dragging along a
+  part instead (a thin or see-through stem) colors SAM's small mask at points about 3% of the
+  photo apart along the drag, joined, saved as one click with the drag's points sixth (at most
+  16). Steve's 60 gold stems, as one click against a drag (mean overlap with his stem 0.56 against
+  0.82; at least half overlap on 57% against 90%; a box round the drag or all the points in one
+  SAM call did worse). Shift-click (or the Cut out mode) is an exclude point for the part being
+  colored; a drag never cuts. Fill - / + step the last
+  click's mask through a ladder: SAM's three masks for the click, grown in 6-pixel steps (by a
+  round disc, so a thin stem grows into a rounded band, not a square block), kept
   where the area changes by 6% or more, starting at SAM's small mask (the mockup's rule). One
   change from the mockup: only the small mask is also shrunk. A shrunk whole-mushroom mask
   loses its thin stem and leaves a blob of cap, so a stem click stepped up to a bar across the
