@@ -220,7 +220,7 @@ function AccumulationCurve() {
       <g fontSize="15">
         <text x="408" y="52" textAnchor="end" fontWeight="600" fill={GDEEP}>barcode what Vision recommends</text>
         <text x="408" y="104" textAnchor="end" fill={MUTED}>barcode every find</text>
-        <text x="235" y="266" textAnchor="middle" fill={BODY}>Collections made</text>
+        <text x="235" y="266" textAnchor="middle" fill={BODY}>collections made</text>
         <text x="36" y="130" textAnchor="middle" transform="rotate(-90 36 130)" fill={BODY}>species found</text>
       </g>
     </svg>
