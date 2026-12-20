@@ -69,8 +69,9 @@ include point and returns one mask).
 - One SAM job at a time (a lock), so coloring cannot crowd out identification.
 - Unloaded after 10 minutes without a request (model and embeddings dropped).
 - Needs the `parts` extra (`transformers==4.57.1`, the same pin as `slipcrop`). Without it the
-  mask routes answer 503 and the page says SAM is not installed here. Installing it on the
-  box is a deploy step for later; nothing is installed or deployed by this branch.
+  mask routes answer 503 and the page says SAM is not installed here. `provision.sh` installs
+  it and downloads `facebook/sam-vit-base` into the box's `HF_HOME` (the box runs with
+  `HF_HUB_OFFLINE=1`, so SAM must be there before the first click).
 
 ## How the tab is gated to staff
 
