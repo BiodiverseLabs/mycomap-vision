@@ -41,7 +41,7 @@ test("the label never calls the general answer MycoMap Vision's", () => {
   assert.doesNotMatch(LIFE_TITLE, /MycoMap/);
 });
 
-test("the general answer shows only where no photo shows a fungus, or a slime mould", () => {
+test("the general answer shows where no photo shows a fungus, a slime mould, or the gate is unsure", () => {
   assert.equal(otherLifeShown({ gate: gate("not_fungus"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeShown({ gate: gate("unsure", "slime"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeShown({ gate: gate("fungus"), other_life: BINDWEED }), null);
