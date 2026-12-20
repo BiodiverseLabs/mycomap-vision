@@ -67,7 +67,9 @@ def site(conn, tmp_path):
     return public_site(conn, tmp_path)
 
 
-CUT_ME = {"admin": False, "staff": False, "projects": [], "taxonomy": False, "all_photos": False}
+# color_parts: Color the parts is staff only (docs/color-the-parts.md), so never for these.
+CUT_ME = {"admin": False, "staff": False, "projects": [], "taxonomy": False, "all_photos": False,
+          "color_parts": False}
 
 
 def test_a_signed_out_visitor_browses_the_photos_tab_and_no_reviewer_detail(site):

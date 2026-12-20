@@ -293,7 +293,7 @@ export function groupBySection<T extends Pick<FeedbackSummary, "type" | "open"> 
 // validation. Which tab a queue is on is decided here, so a queue the page doesn't know yet
 // lands on Taxonomy (under its section, or "Other") rather than disappearing.
 
-export type FeedbackTab = "photos" | "taxonomy";
+export type FeedbackTab = "photos" | "taxonomy" | "parts";
 
 /** The photo queues, in the order the Photos tab shows them. */
 export const PHOTO_TAB_TYPES = ["non_specimen_photo", "recovered_label", "photo_view"] as const;
@@ -304,14 +304,21 @@ export const FEEDBACK_TABS: { code: FeedbackTab; label: string; intro: string }[
   { code: "taxonomy", label: "Taxonomy",
     intro: "Check the names on the records: names to tidy, duplicate finds, and whether a "
       + "record's label is right. Pick a queue below to start." },
+  // Color the parts (Steve, 2026-12-19; docs/color-the-parts.md): staff only for now, where the
+  // server turns it on (/api/feedback/me's color_parts).
+  { code: "parts", label: "Color the parts",
+    intro: "Show Vision where the cap, gills, stem and other parts are, so it learns to look at "
+      + "the right places. Pick a part, click it in the photo, fit it with Fill \u2212 / +, then Done." },
 ];
 
 export const DEFAULT_TAB: FeedbackTab = "photos";
 
 /** The tabs this viewer has: Taxonomy only for Contributors and up (/api/feedback/me's
- *  taxonomy; a server that does not say keeps both). */
-export function tabsFor(me: { taxonomy?: boolean } | undefined): FeedbackTab[] {
-  return FEEDBACK_TABS.map((t) => t.code).filter((c) => c !== "taxonomy" || me?.taxonomy !== false);
+ *  taxonomy; a server that does not say keeps both); Color the parts only when the server says
+ *  color_parts (staff, where it is turned on). */
+export function tabsFor(me: { taxonomy?: boolean; color_parts?: boolean } | undefined): FeedbackTab[] {
+  return FEEDBACK_TABS.map((t) => t.code).filter((c) =>
+    c === "parts" ? me?.color_parts === true : c !== "taxonomy" || me?.taxonomy !== false);
 }
 
 /** Which tab a queue is on. */
@@ -321,7 +328,7 @@ export const tabOf = (type: string): FeedbackTab =>
 /** A ?tab= link's tab, or null. */
 export function tabParam(search: string): FeedbackTab | null {
   const v = new URLSearchParams(search).get("tab");
-  return v === "photos" || v === "taxonomy" ? v : null;
+  return v === "photos" || v === "taxonomy" || v === "parts" ? v : null;
 }
 
 /** The tab the page shows: the one the viewer picked here, else a ?tab= link, else the tab of the
@@ -412,6 +419,7 @@ export const tabOpen = (summary: Pick<FeedbackSummary, "type" | "open">[], tab: 
 export function tabSections<T extends Pick<FeedbackSummary, "type" | "open"> & { section?: string | null }>(
     summary: T[], tab: FeedbackTab): SectionGroup<T>[] {
   if (tab === "taxonomy") return groupBySection(summary.filter((t) => tabOf(t.type) === "taxonomy"));
+  if (tab !== "photos") return [];              // Color the parts has no review queues
   const types = PHOTO_TAB_TYPES.flatMap((code) => summary.filter((t) => t.type === code));
   if (!types.length) return [];
   return [{ code: "photos", title: "Photos", intro: "", types,

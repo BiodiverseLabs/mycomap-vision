@@ -421,12 +421,16 @@ def add_routes(app: FastAPI, *, person: Callable[[Request], dict | None], store:
     @app.get("/api/feedback/me")
     def fb_me(request: Request):
         """Who this viewer is here: read_only signed out; taxonomy for Contributors and up;
-        all_photos when every photo is shown to them (the others see only public ones)."""
+        all_photos when every photo is shown to them (the others see only public ones);
+        color_parts for Contributors and up where that tab is turned on."""
         who, projects, roles, cut = viewer(request)
         return {"user": who and {"id": who["sub"], "name": who.get("name")},
                 "admin": bool(roles.get("admin")), "staff": bool(roles.get("staff")),
                 "projects": [], "read_only": who is None, "taxonomy": not cut,
-                "all_photos": not cut}
+                "all_photos": not cut,
+                # Color the parts (color_parts_api.py): staff only, where it is turned on.
+                "color_parts": not cut and bool(getattr(request.app.state,
+                                                        "color_parts_open", False))}
 
     @app.get("/api/feedback/catalogue")
     def fb_catalogue(request: Request):

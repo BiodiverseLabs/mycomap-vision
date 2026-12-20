@@ -24,6 +24,7 @@ import { confirmLeave, reviewUnsaved } from "@/lib/reviewSave";
 import { LabelReview } from "./LabelReview";
 import { PhotoReview } from "./PhotoReview";
 import { PhotoViews } from "./PhotoViews";
+import { ColorParts } from "./ColorParts";
 import { RecoveredLabels } from "./RecoveredLabels";
 import { RECOVERED_TYPE } from "@/lib/recoveredLabels";
 import { PHOTO_VIEW_TYPE } from "@/lib/photoViews";
@@ -137,6 +138,8 @@ function FeedbackBody() {
       <PageHeader title="Human Feedback">
         Help check the records Vision learns from. Photos: say what each photo shows and which
         ones belong in Vision. Taxonomy: tidy names and check whether a record's label is right.
+        {tabs.includes("parts") && <> <strong>Color the parts</strong>: show Vision where the cap, gills, stem and
+        other parts are, so it learns to look at the right places.</>}
       </PageHeader>
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-6xl space-y-6">
         {me.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
@@ -149,9 +152,10 @@ function FeedbackBody() {
             <div role="tabpanel" id={`feedback-tabpanel-${tab}`} aria-labelledby={`feedback-tab-${tab}`}
                  className="min-w-0 space-y-6" data-testid={`feedback-tabpanel-${tab}`}>
               <p className={`max-w-3xl text-sm ${BODY}`}>{tabInfo.intro}</p>
-              {summary.isPending && <p className="text-sm text-muted-foreground">Loading the queues…</p>}
+              {tab === "parts" && <ColorParts />}
+              {tab !== "parts" && summary.isPending && <p className="text-sm text-muted-foreground">Loading the queues…</p>}
               {summary.error && <p className={BODY}>The queues could not be loaded.</p>}
-              {summary.data && !inTab.length && (
+              {tab !== "parts" && summary.data && !inTab.length && (
                 <p className="text-sm text-muted-foreground">Nothing to review here right now.</p>
               )}
               {sections.map((g) => (
@@ -163,7 +167,7 @@ function FeedbackBody() {
                 </p>
               )}
             </div>
-            {sel && (
+            {sel && tab !== "parts" && (
               <div className="min-w-0 space-y-1 border-t border-[#A87146]/20 pt-6 dark:border-border">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
                    data-testid="feedback-queue-section">
@@ -233,7 +237,7 @@ export function ReviewSteps({ type, title }: { type: string; title: string }) {
   );
 }
 
-/** Photos | Taxonomy, with each tab's open count once the summary is in. */
+/** Photos | Taxonomy | Color the parts, with each queue tab's open count once the summary is in. */
 function MainTabs({ tabs, tab, onPick, counts }: {
   tabs: FeedbackTab[]; tab: FeedbackTab; onPick: (t: FeedbackTab) => void; counts: FeedbackSummary[] | null;
 }) {
@@ -261,7 +265,9 @@ function MainTabs({ tabs, tab, onPick, counts }: {
                     on ? `border-myco-green ${INK}` : "border-transparent text-muted-foreground hover:text-[#4a3728] dark:hover:text-foreground"}`}
                   data-testid={`feedback-tab-${t.code}`}>
             {t.label}
-            {counts && (
+            {t.code === "parts" ? (
+              <span className="rounded-full bg-[#4f7d1c] px-2 py-0.5 font-sans text-xs font-bold text-white">New</span>
+            ) : counts && (
               <span className="whitespace-nowrap text-sm font-normal tabular-nums text-muted-foreground">
                 {tabOpen(counts, t.code).toLocaleString("en-US")} open
               </span>

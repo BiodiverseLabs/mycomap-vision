@@ -1,0 +1,828 @@
+"""Color the parts (Human Feedback's third tab; docs/color-the-parts.md): people color the parts
+of mushroom photos to train Vision's part detector.
+
+This module holds what does not need a web request or SAM itself:
+
+- the parts and their codes (the research repo's part_taxonomy: codes never change), and the
+  part buttons the tab shows;
+- the click format of Steve's gold marks (data/sae-parts*/gold/marks.json): [x, y] from the
+  first round, [x, y, label, size] after it, and here [x, y, label, size, grow] (grow: Fill
+  - / + steps of GROW_PX pixels; a reader that knows only the first four still reads it);
+- the click-to-mask logic of mark_parts.py's part_mask, over any `sam` callable;
+- the mask ladder behind Fill - / +: SAM's three masks for a click, each grown and shrunk in
+  GROW_PX steps, kept where the area changes by LADDER_GAP or more (the mockup's rule);
+- grading against an expert's masks (Matched, Partly, Missed) and the check score;
+- the pool (a set's photos and Vision's guess, built by `mv color-parts build`) and the store
+  (people's colorings, masks and check results).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable
+
+import numpy as np
+
+# --- parts -----------------------------------------------------------------------------------
+
+# The part taxonomy's codes (research repo experiments/sae/part_taxonomy.py; parts_segment.NAMES).
+CODES = {"background": 0, "cap": 1, "gills": 2, "stem": 3, "ring": 4, "base": 5, "section": 6,
+         "fungus": 7, "pores": 8, "hymenium": 9, "other_hymenium": 10, "peridium": 11, "gleba": 12}
+NAME = {v: k for k, v in CODES.items()}
+PARENT = {"background": None, "fungus": None,
+          "cap": "fungus", "hymenium": "fungus", "stem": "fungus", "section": "fungus",
+          "gills": "hymenium", "pores": "hymenium", "other_hymenium": "hymenium",
+          "gleba": "hymenium", "peridium": "fungus", "ring": "stem", "base": "stem"}
+
+# The part buttons (the mockup's eight, in its order and colours). "Not sure" stores "fungus":
+# fungus whose part can't be told (the how-to: "It still tells Vision 'this is fungus'").
+BUTTONS: tuple[tuple[str, str, str], ...] = (
+    ("cap", "Cap", "#f08a24"),
+    ("gills", "Gills", "#2f6fdb"),
+    ("pores", "Pores", "#1e9e8f"),
+    ("other_hymenium", "Other spore surface", "#64748b"),
+    ("stem", "Stem", "#f5d33b"),
+    ("ring", "Ring", "#e0457b"),
+    ("base", "Base / volva", "#7c4ddb"),
+    ("fungus", "Not sure", "#a8a29e"),
+)
+# Parts an expert's gold marks may hold that have no button yet (part buttons by group are
+# drafted, not decided): shown in check results and in Vision's guess.
+OTHER_PARTS: tuple[tuple[str, str, str], ...] = (
+    ("hymenium", "Spore surface (which kind unsure)", "#8da0c8"),
+    ("section", "Cut open", "#f2a65a"),
+    ("peridium", "Outer skin", "#e6c878"),
+    ("gleba", "Spore mass", "#6e5032"),
+)
+LABELS = {code: label for code, label, _ in BUTTONS + OTHER_PARTS}
+COLOURS = {code: colour for code, _, colour in BUTTONS + OTHER_PARTS}
+BUTTON_CODES = tuple(c for c, _, _ in BUTTONS)
+KNOWN_PARTS = frozenset(LABELS)
+
+# Tips for a part not matched on a check photo (the how-to's "Common mistake" column).
+TIPS = {
+    "cap": "Only the top surface: stop where the gills begin. Shift-click the gills out, or "
+           "press −.",
+    "gills": "The blade-like plates under the cap, not the whole cap from one click near its edge.",
+    "pores": "The sponge-like underside of boletes and polypores, not a cracked or warty cap.",
+    "other_hymenium": "Teeth, ridges, a cup's lining, a coral's branches, a crust's face.",
+    "stem": "From under the cap to where the bulb starts. A thin line down the middle: press +.",
+    "ring": "The thin skirt at the top of the stem. Don't skip it because it is small: Vision has "
+            "almost no rings to learn from.",
+    "base": "The swollen bulb, cup or sac at the bottom, not the soil around it.",
+    "fungus": "Anything clearly fungus you can't name; never the background.",
+    "hymenium": "The spore-bearing surface: gills, pores, teeth or ridges.",
+}
+
+
+def ancestors(name: str) -> list[str]:
+    """[name, its parent, ..., root]."""
+    out = [name]
+    while PARENT.get(out[-1]) is not None:
+        out.append(PARENT[out[-1]])
+    return out
+
+
+# --- sets ------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class PhotoSet:
+    code: str
+    label: str
+    folder: str             # its folder under the Vision data folder (the research sets)
+
+
+SETS: tuple[PhotoSet, ...] = (
+    PhotoSet("gilled", "Gilled mushrooms", "sae-parts"),
+    PhotoSet("boletes", "Boletes and polypores", "sae-parts2"),
+    PhotoSet("crusts", "Crusts, teeth, corals", "sae-parts3"),
+)
+SET_BY_CODE = {s.code: s for s in SETS}
+FIRST_SET = "gilled"
+
+CHECK_EVERY = 10            # about 1 photo in 10 is a check photo
+FULL_WEIGHT_AT = 0.9        # a check score from which a person's colors count fully
+ROUND_TARGET = 1000         # photos colored toward a round (the mockup's bar)
+
+# --- clicks ----------------------------------------------------------------------------------
+
+GROW_PX = 6                 # one Fill step, in pixels of a WORK_SIDE photo
+GROW_STEPS = 8              # steps each way from each of SAM's masks
+LADDER_GAP = 0.06           # a rung is kept when its area differs from the last by this much
+WORK_SIDE = 1024            # photos are colored at most this many pixels on the long side
+MAX_CLICKS = 60             # per part
+
+
+@dataclass(frozen=True)
+class Click:
+    x: float                # 0-1 of the photo's width
+    y: float
+    label: int              # 1 include, 0 exclude
+    size: int | None        # which of SAM's three masks, 0 smallest; None: SAM's top score
+    grow: int = 0           # Fill steps: + grown, - shrunk
+
+    def saved(self) -> list:
+        return [round(self.x, 4), round(self.y, 4), self.label, self.size, self.grow]
+
+
+class BadClicks(ValueError):
+    pass
+
+
+def parse_click(c) -> Click:
+    """A saved click (any of the three shapes) -> Click. Raises BadClicks on anything else."""
+    if not isinstance(c, (list, tuple)) or len(c) not in (2, 4, 5):
+        raise BadClicks("a click is [x, y], [x, y, label, size] or [x, y, label, size, grow]")
+    try:
+        x, y = float(c[0]), float(c[1])
+    except (TypeError, ValueError):
+        raise BadClicks("a click's x and y are numbers") from None
+    if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0) or x != x or y != y:
+        raise BadClicks("a click's x and y are between 0 and 1")
+    if len(c) == 2:
+        return Click(x, y, 1, None, 0)
+    label = c[2]
+    if label not in (0, 1) or isinstance(label, bool):
+        raise BadClicks("a click's label is 1 (include) or 0 (exclude)")
+    size = c[3]
+    if size is not None and (isinstance(size, bool) or size not in (0, 1, 2)):
+        raise BadClicks("a click's size is 0, 1, 2 or null")
+    grow = c[4] if len(c) == 5 else 0
+    if isinstance(grow, bool) or not isinstance(grow, int) or abs(grow) > GROW_STEPS:
+        raise BadClicks(f"a click's grow is a whole number from -{GROW_STEPS} to {GROW_STEPS}")
+    return Click(x, y, int(label), size, int(grow))
+
+
+def parse_part_clicks(clicks) -> dict[str, list[Click]]:
+    """A marks.json `clicks` object -> {part: [Click]}, refusing unknown parts, too many clicks,
+    and an exclude click with no include click in its part."""
+    if not isinstance(clicks, dict):
+        raise BadClicks("clicks is an object of part -> clicks")
+    out: dict[str, list[Click]] = {}
+    for part, pts in clicks.items():
+        if part not in KNOWN_PARTS:
+            raise BadClicks(f"no such part: {part}")
+        if not isinstance(pts, list) or len(pts) > MAX_CLICKS:
+            raise BadClicks(f"a part has a list of at most {MAX_CLICKS} clicks")
+        got = [parse_click(c) for c in pts]
+        if got and not any(c.label == 1 for c in got):
+            raise BadClicks(f"{part}: an exclude click needs an include click of the same part")
+        if got:
+            out[part] = got
+    return out
+
+
+# --- masks -----------------------------------------------------------------------------------
+
+# sam(points [(x, y) pixels], labels [1|0], multimask) -> (masks [bool h x w], scores)
+Sam = Callable[[list, list, bool], tuple[list, list]]
+
+
+def _run_max(a: np.ndarray, r: int, axis: int) -> np.ndarray:
+    """The max over a centred window of 2r+1 along `axis` (outside the array: False), by van
+    Herk's running max: block prefix and suffix maxima, so the cost does not grow with r (a
+    48-pixel Fill step on a 1024-pixel photo costs what a 6-pixel one does)."""
+    a = np.moveaxis(np.asarray(a, bool), axis, -1)
+    k = 2 * r + 1
+    n = a.shape[-1]
+    total = -(-(n + 2 * r) // k) * k + k          # padded, whole blocks, room for j + k - 1
+    p = np.zeros(a.shape[:-1] + (total,), bool)
+    p[..., r:r + n] = a
+    blocks = p.reshape(a.shape[:-1] + (total // k, k))
+    pre = np.maximum.accumulate(blocks, axis=-1).reshape(p.shape)
+    suf = np.maximum.accumulate(blocks[..., ::-1], axis=-1)[..., ::-1].reshape(p.shape)
+    out = suf[..., :n] | pre[..., k - 1:k - 1 + n]
+    return np.moveaxis(out, -1, axis)
+
+
+def dilate(m: np.ndarray, r: int) -> np.ndarray:
+    """`m` grown by a (2r+1)-pixel square (two separable running maxima)."""
+    m = np.asarray(m, bool)
+    if r <= 0:
+        return m
+    return _run_max(_run_max(m, r, 0), r, 1)
+
+
+def erode(m: np.ndarray, r: int) -> np.ndarray:
+    """`m` shrunk by a (2r+1)-pixel square; outside the photo counts as outside the mask."""
+    m = np.asarray(m, bool)
+    if r <= 0:
+        return m
+    outside = ~np.pad(m, r)                 # a border of "not mask" around the photo
+    return ~dilate(outside, r)[r:-r, r:-r]
+
+
+def step_px(w: int, h: int) -> int:
+    return max(1, round(GROW_PX * max(w, h) / WORK_SIDE))
+
+
+def grown(m: np.ndarray, steps: int, px: int) -> np.ndarray:
+    """`m` grown (steps > 0) or shrunk (steps < 0) by |steps| x px pixels."""
+    if steps > 0:
+        return dilate(m, steps * px)
+    if steps < 0:
+        return erode(m, -steps * px)
+    return m
+
+
+def by_size(masks: list, scores: list) -> tuple[list, list]:
+    """SAM's masks ordered from the smallest area to the largest (a stable sort, as pick_mask)."""
+    order = np.argsort([int(np.asarray(m).sum()) for m in masks], kind="stable")
+    return [np.asarray(masks[i], bool) for i in order], [float(scores[i]) for i in order]
+
+
+def click_bases(sam: Sam, w: int, h: int, click: Click, negs: list[tuple[float, float]]) -> list:
+    """The masks a click's rungs are made from: with exclude points, SAM's one mask for the
+    click and every exclude point (mark_parts.part_mask: the single mask kept the stem alone where
+    the three single-point masks took the cap); without, SAM's three masks, smallest first."""
+    pt = [click.x * w, click.y * h]
+    if negs:
+        masks, _ = sam([pt] + [[x * w, y * h] for x, y in negs], [1] + [0] * len(negs), False)
+        return [np.asarray(masks[0], bool)]
+    masks, scores = sam([pt], [1], True)
+    ms, sc = by_size(masks, scores)
+    return ms if click.size is not None else [ms[int(np.argmax(sc))]]
+
+
+def click_mask(sam: Sam, w: int, h: int, click: Click, negs: list) -> np.ndarray:
+    bases = click_bases(sam, w, h, click, negs)
+    base = bases[0] if len(bases) == 1 else bases[min(max(click.size or 0, 0), len(bases) - 1)]
+    return grown(base, click.grow, step_px(w, h))
+
+
+def part_mask(sam: Sam, w: int, h: int, clicks: list[Click]) -> np.ndarray:
+    """One part's mask: the union over its include clicks (mark_parts.part_mask)."""
+    negs = [(c.x, c.y) for c in clicks if c.label == 0]
+    m = np.zeros((h, w), bool)
+    for c in clicks:
+        if c.label == 1:
+            m |= click_mask(sam, w, h, c, negs)
+    return m
+
+
+@dataclass(frozen=True)
+class Rung:
+    size: int | None
+    grow: int
+    area: int
+
+
+def ladder(sam: Sam, w: int, h: int, clicks: list[Click], index: int) -> tuple[list[Rung], int]:
+    """The Fill - / + ladder of the include click at `index`: every (mask, grow) it can take,
+    smallest area first, a rung kept when its area differs from the last kept by LADDER_GAP or
+    more; and where the click is on it now (its own rung is always kept).
+
+    Only SAM's smallest mask is shrunk; its larger masks are only grown. Shrinking the
+    whole-mushroom mask wipes out the thin stem and leaves a blob of cap, so a click on a stem
+    stepped up to a bar across the cap (local run, 2026-12-20)."""
+    click = clicks[index]
+    if click.label != 1:
+        raise BadClicks("only an include click has a ladder")
+    negs = [(c.x, c.y) for c in clicks if c.label == 0]
+    bases = click_bases(sam, w, h, click, negs)
+    # One base (exclude points, or an old click's top-scored mask): its rungs keep the click's
+    # size, so stepping never changes which mask an old click names.
+    sizes = [click.size] if len(bases) == 1 else list(range(len(bases)))
+    px = step_px(w, h)
+    rungs: list[Rung] = []
+    for i, (size, base) in enumerate(zip(sizes, bases)):
+        for g in range(-GROW_STEPS, GROW_STEPS + 1):
+            if g < 0 and i > 0 and not (size == click.size and g == click.grow):
+                continue                    # a larger mask is never shrunk (but an old click's
+            area = int(grown(base, g, px).sum())   # own rung stays reachable)
+            if area > 0:
+                rungs.append(Rung(size, g, area))
+    rungs.sort(key=lambda r: (r.area, -1 if r.size is None else r.size, r.grow))
+    here = next((r for r in rungs if r.size == click.size and r.grow == click.grow), None)
+    kept: list[Rung] = []
+    for r in rungs:
+        if not kept or r.area >= kept[-1].area * (1 + LADDER_GAP):
+            kept.append(r)
+        elif r is here:
+            kept[-1] = r                    # the click's own rung replaces its close neighbour
+    at = kept.index(here) if here is not None else 0
+    return kept, at
+
+
+def start_click(x: float, y: float) -> Click:
+    """A new include click: SAM's small mask, not grown (the mockup's starting step)."""
+    return Click(x, y, 1, 0, 0)
+
+
+# --- PNG -------------------------------------------------------------------------------------
+
+def mask_png(m: np.ndarray) -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.fromarray(np.asarray(m, bool)).save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+def png_mask(data: bytes) -> np.ndarray:
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        return np.asarray(im.convert("L")) > 127
+
+
+# --- grading ---------------------------------------------------------------------------------
+
+MATCHED_IOU = 0.5
+PARTLY_IOU = 0.2
+PARTLY_COVER = 0.3
+
+
+def _sort_key(part: str) -> tuple[int, str]:
+    order = [c for c, _, _ in BUTTONS + OTHER_PARTS]
+    return (order.index(part) if part in order else len(order), part)
+
+
+def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray]) -> dict:
+    """Each part the expert colored, Matched / Partly / Missed against the person's colors.
+    A part is met by the same part or one under it (gills meet an expert's "spore surface,
+    unsure which"). Matched: overlap over union 0.5 or more. Partly: 0.2 or more, or 30% of
+    the expert's part covered. `instead`: the other part the person colored over most of it."""
+    rows, points = [], 0.0
+    for part in sorted(expert, key=_sort_key):
+        e = expert[part]
+        if not e.any():
+            continue
+        u = np.zeros_like(e)
+        for p, m in user.items():
+            if part in ancestors(p):
+                u |= m
+        inter, union = int((u & e).sum()), int((u | e).sum())
+        iou = inter / union if union else 0.0
+        cover = inter / int(e.sum())
+        result = ("matched" if iou >= MATCHED_IOU
+                  else "partly" if iou >= PARTLY_IOU or cover >= PARTLY_COVER else "missed")
+        instead = None
+        if result != "matched":
+            best = 0
+            for p, m in user.items():
+                if part in ancestors(p):
+                    continue
+                o = int((m & e).sum())
+                if o > best and o >= PARTLY_COVER * e.sum():
+                    best, instead = o, p
+        points += 1.0 if result == "matched" else 0.5 if result == "partly" else 0.0
+        rows.append({"part": part, "label": LABELS.get(part, part), "result": result,
+                     "iou": round(iou, 3), "instead": instead,
+                     "instead_label": LABELS.get(instead) if instead else None,
+                     "tip": None if result == "matched" else TIPS.get(part)})
+    return {"rows": rows, "matched": points, "total": len(rows)}
+
+
+def check_score(results: Iterable[tuple[float, int]]) -> dict:
+    """The check score from each check photo's (matched, total): matched parts over all parts,
+    Partly counting half. weight: 1 from FULL_WEIGHT_AT up, else the score; None before any."""
+    results = list(results)
+    matched = sum(m for m, _ in results)
+    total = sum(t for _, t in results)
+    score = matched / total if total else None
+    weight = None if score is None else (1.0 if score >= FULL_WEIGHT_AT else round(score, 3))
+    return {"checks": len(results), "matched": matched, "total": total,
+            "score": None if score is None else round(score, 3), "weight": weight,
+            "full": weight == 1.0}
+
+
+def guess_parts(labels: np.ndarray, grid: tuple[int, int], w: int, h: int) -> dict[str, np.ndarray]:
+    """Vision's guess as part masks at w x h (each patch's label, nearest-neighbour), for
+    "Vision's guess is right" and for counting the parts Vision missed."""
+    rows, cols = grid
+    lab = np.asarray(labels[:rows * cols]).reshape(rows, cols)
+    yi = np.minimum((np.arange(h) * rows) // h, rows - 1)
+    xi = np.minimum((np.arange(w) * cols) // w, cols - 1)
+    full = lab[yi][:, xi]
+    return {NAME[int(c)]: full == c for c in np.unique(lab) if int(c) in NAME and int(c) != 0}
+
+
+def missed_by_vision(user: dict[str, np.ndarray], guess: dict[str, np.ndarray]) -> list[str]:
+    """The parts the person colored that Vision's guess put under less than half of: what the
+    tab counts as "parts Vision missed"."""
+    out = []
+    for part, m in user.items():
+        n = int(m.sum())
+        if not n or part == "fungus":
+            continue
+        g = np.zeros_like(m)
+        for p, gm in guess.items():
+            if part in ancestors(p):
+                g |= gm
+        if int((g & m).sum()) < 0.5 * n:
+            out.append(part)
+    return sorted(out, key=_sort_key)
+
+
+# --- the pool --------------------------------------------------------------------------------
+
+POOL_FILE = "pool-{set}.npz"
+ANSWERS_FILE = "answers.json"
+
+
+def default_dir(manifest_path: Path | None = None) -> Path:
+    """MV_COLOR_PARTS_DIR, else <manifest folder>/color-parts/."""
+    from . import config
+    d = config.setting("MV_COLOR_PARTS_DIR")
+    if d:
+        return Path(d)
+    return Path(manifest_path or config.MANIFEST_PATH).parent / "color-parts"
+
+
+def store_path(manifest_path: Path | None = None) -> Path:
+    """Beside human-feedback.sqlite: <release root>/state/ on the box, else beside the manifest."""
+    from . import feedback
+    return feedback.default_path(manifest_path).parent / "color-parts.sqlite"
+
+
+@dataclass
+class PoolPhoto:
+    photo_key: str
+    record_key: str
+    label: str
+    photo_id: int
+    grid: tuple[int, int]
+    labels: np.ndarray
+    conf: np.ndarray
+    unsure: float
+    gold: bool
+
+
+class Pool:
+    """A set's photos and Vision's guess on each (pool-<set>.npz), plus the set's check
+    photos' known answers (answers.json)."""
+
+    def __init__(self, set_code: str, photos: list[PoolPhoto], answers: dict[str, dict],
+                 model: str = "", model_sha256: str = ""):
+        self.set_code = set_code
+        self.photos = photos
+        self.by_key = {p.photo_key: p for p in photos}
+        self.answers = answers
+        self.model, self.model_sha256 = model, model_sha256
+        # Least sure first: the queue order for "Photos Vision is least sure about".
+        self.order = [p.photo_key for p in sorted(photos, key=lambda p: (p.unsure, p.photo_key))]
+
+    @classmethod
+    def load(cls, folder: Path, set_code: str) -> "Pool | None":
+        f = Path(folder) / POOL_FILE.format(set=set_code)
+        if not f.exists():
+            return None
+        z = np.load(f, allow_pickle=False)
+        answers = read_answers(folder).get(set_code, {})
+        photos = [PoolPhoto(str(k), str(r), str(lab), int(pid), (int(g[0]), int(g[1])),
+                            z["labels"][i], z["conf"][i], float(z["unsure"][i]),
+                            bool(z["gold"][i]))
+                  for i, (k, r, lab, pid, g) in enumerate(zip(
+                      z["photo_key"], z["record_key"], z["label"], z["photo_id"], z["grid"]))]
+        return cls(set_code, photos, answers, str(z["model"]), str(z["model_sha256"]))
+
+    def guess(self, key: str) -> dict:
+        """Vision's guess for the page: the grid, one part code per patch, the head's
+        confidence per patch (0-100), and a line per part found."""
+        p = self.by_key[key]
+        rows, cols = p.grid
+        n = rows * cols
+        labels = np.asarray(p.labels[:n], int)
+        conf = np.asarray(p.conf[:n], float)
+        found = []
+        for c in sorted({int(v) for v in labels if v}, key=lambda c: _sort_key(NAME.get(c, ""))):
+            on = labels == c
+            found.append({"part": NAME.get(c, str(c)), "label": LABELS.get(NAME.get(c, ""), NAME.get(c)),
+                          "patches": int(on.sum()), "sure": round(float(conf[on].mean()) * 100)})
+        missing = [c for c in BUTTON_CODES if c != "fungus"
+                   and c not in {f["part"] for f in found}]
+        return {"grid": [rows, cols], "labels": labels.tolist(),
+                "conf": np.round(conf * 100).astype(int).tolist(), "found": found,
+                "not_found": missing, "model": Path(self.model).parent.name or self.model}
+
+
+def read_answers(folder: Path) -> dict[str, dict]:
+    f = Path(folder) / ANSWERS_FILE
+    if not f.exists():
+        return {}
+    return json.loads(f.read_text(encoding="utf-8")).get("sets", {})
+
+
+# --- building the pool (mv color-parts build) ------------------------------------------------
+
+HIDDEN = 256                # the part head's hidden width (research part_head.HIDDEN)
+CC_CLASSES = ("open", "nc")
+
+
+def head_predict(model_file: Path, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The part head (research part_head.py: Linear-GELU-Dropout-Linear on normalised patch
+    features) on one photo's patches: (label, confidence) per patch. CPU."""
+    import torch
+    ck = _head(model_file)
+    with torch.no_grad():
+        x = (torch.from_numpy(np.asarray(X, np.float32)) - ck["mu"]) / ck["sd"]
+        p = torch.softmax(ck["net"](x), -1)
+        c, lab = p.max(-1)
+    return lab.numpy().astype(np.int8), c.numpy().astype(np.float16)
+
+
+_HEADS: dict = {}
+
+
+def _head(model_file: Path) -> dict:
+    import torch
+    key = str(model_file)
+    if key not in _HEADS:
+        ck = torch.load(model_file, map_location="cpu", weights_only=False)
+        net = torch.nn.Sequential(torch.nn.Linear(ck["in_dim"], HIDDEN), torch.nn.GELU(),
+                                  torch.nn.Dropout(0.2), torch.nn.Linear(HIDDEN, ck["K"]))
+        net.load_state_dict(ck["state"])
+        net.eval()
+        _HEADS[key] = {"net": net, "mu": ck["mu"].float(), "sd": ck["sd"].float()}
+    return _HEADS[key]
+
+
+def cleared(release: sqlite3.Connection, manifest: sqlite3.Connection,
+            v1_test_records: frozenset, photo_keys: list[str]) -> dict[str, dict]:
+    """The photos of `photo_keys` cleared for coloring, with their record and manifest id:
+    the v1 release's public_trainable on a train record (never val), not a v1-test record, and
+    in the manifest a Creative Commons licence (iNat) or ok_for_export (MO)."""
+    out: dict[str, dict] = {}
+    for i in range(0, len(photo_keys), 500):
+        chunk = photo_keys[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        for key, rk, pid, pt, split in release.execute(
+                "select p.photo_key, p.record_key, p.manifest_photo_id, p.public_trainable, "
+                f"r.split from photos p join records r on r.record_key = p.record_key "
+                f"where p.photo_key in ({marks})", tuple(chunk)):
+            if pt == 1 and split == "train" and rk not in v1_test_records and pid is not None:
+                out[key] = {"record_key": rk, "photo_id": int(pid)}
+    ids = [v["photo_id"] for v in out.values()]
+    ok_ids: set[int] = set()
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        for pid, src, lclass, export in manifest.execute(
+                "select photo_id, source, license_class, ok_for_export from photos where "
+                f"photo_id in ({','.join('?' * len(chunk))})", tuple(chunk)):
+            if (src == "mo" and export == 1) or (src != "mo" and lclass in CC_CLASSES):
+                ok_ids.add(int(pid))
+    return {k: v for k, v in out.items() if v["photo_id"] in ok_ids}
+
+
+def build_pool(parts_dir: Path, set_code: str, model_file: Path, release: Path, v1_test: Path,
+               manifest: Path, out_dir: Path, note=print) -> Path:
+    """Write pool-<set>.npz: the set's photos that have patch features and are cleared
+    (cleared()), with the part head's guess on each. Steve's gold photos of the set are its
+    check photos."""
+    import csv
+    import hashlib
+    kept = list(csv.DictReader(open(parts_dir / "kept.tsv", encoding="utf-8"), delimiter="\t"))
+    z = np.load(parts_dir / "feats32.npz", mmap_mode="r")
+    index = [int(r) for r in z["index"]]
+    keys = [kept[r]["photo_key"] for r in index]
+    rel = sqlite3.connect(f"file:{Path(release).as_posix()}?mode=ro", uri=True)
+    man = sqlite3.connect(f"file:{Path(manifest).as_posix()}?mode=ro", uri=True)
+    tst = sqlite3.connect(f"file:{Path(v1_test).as_posix()}?mode=ro", uri=True)
+    try:
+        v1_test_records = frozenset(r for (r,) in tst.execute("select record_key from records"))
+        ok = cleared(rel, man, v1_test_records, keys)
+    finally:
+        rel.close(), man.close(), tst.close()
+    gold_f = parts_dir / "gold" / "marks.json"
+    gold = json.loads(gold_f.read_text(encoding="utf-8")) if gold_f.exists() else {}
+    cols: dict[str, list] = {k: [] for k in ("photo_key", "record_key", "label", "photo_id", "grid",
+                                             "labels", "conf", "unsure", "gold")}
+    X = z["X"]
+    for pos, (r, key) in enumerate(zip(index, keys)):
+        if key not in ok:
+            continue
+        lab, conf = head_predict(model_file, X[pos])
+        fungus = lab != 0
+        cols["photo_key"].append(key)
+        cols["record_key"].append(ok[key]["record_key"])
+        cols["label"].append(kept[r]["label"])
+        cols["photo_id"].append(ok[key]["photo_id"])
+        cols["grid"].append([int(v) for v in z["grid"][pos]])
+        cols["labels"].append(lab)
+        cols["conf"].append(conf)
+        cols["unsure"].append(float(conf[fungus].astype(np.float32).mean()) if fungus.any() else 0.0)
+        cols["gold"].append(bool(gold.get(key, {}).get("done")))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / POOL_FILE.format(set=set_code)
+    sha = hashlib.sha256(Path(model_file).read_bytes()).hexdigest()
+    np.savez(out, photo_key=np.array(cols["photo_key"]), record_key=np.array(cols["record_key"]),
+             label=np.array(cols["label"]), photo_id=np.array(cols["photo_id"], np.int64),
+             grid=np.array(cols["grid"], np.int16).reshape(-1, 2),
+             labels=np.array(cols["labels"], np.int8).reshape(len(cols["photo_key"]), -1),
+             conf=np.array(cols["conf"], np.float16).reshape(len(cols["photo_key"]), -1),
+             unsure=np.array(cols["unsure"], np.float32), gold=np.array(cols["gold"], bool),
+             model=np.array(str(model_file)), model_sha256=np.array(sha), set=np.array(set_code))
+    note(f"{set_code}: {len(cols['photo_key'])} of {len(keys)} photos with features cleared "
+         f"({sum(cols['gold'])} check photos) -> {out}")
+    return out
+
+
+def build_answers(sets: dict[str, Path], out_dir: Path, note=print) -> Path:
+    """answers.json: each set's gold marks (done ones), as Steve saved them."""
+    out = {"sets": {}, "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    for code, folder in sets.items():
+        f = folder / "gold" / "marks.json"
+        marks = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        out["sets"][code] = {k: {kk: v[kk] for kk in ("clicks", "views", "note", "accepted")
+                                 if kk in v}
+                             for k, v in marks.items() if v.get("done")}
+        note(f"{code}: {len(out['sets'][code])} known answers")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / ANSWERS_FILE
+    p.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return p
+
+
+# --- the store -------------------------------------------------------------------------------
+
+SCHEMA = """
+create table if not exists colorings (
+  user_id text not null, photo_key text not null, set_code text not null,
+  status text not null check (status in ('done', 'accepted', 'skipped')),
+  entry text not null, check_photo integer not null default 0, weight real,
+  missed_parts text not null default '[]', guess_model text,
+  created_at text not null, updated_at text not null,
+  primary key (user_id, photo_key));
+create table if not exists coloring_masks (
+  user_id text not null, photo_key text not null, part text not null,
+  width integer not null, height integer not null, png blob not null,
+  primary key (user_id, photo_key, part));
+create table if not exists check_results (
+  user_id text not null, photo_key text not null, matched real not null, total integer not null,
+  rows text not null, created_at text not null, primary key (user_id, photo_key));
+create table if not exists answer_masks (
+  photo_key text not null, part text not null, width integer not null, height integer not null,
+  png blob not null, primary key (photo_key, part));
+"""
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+class Store:
+    """People's colorings (color-parts.sqlite). One row per person and photo: a later save of
+    the same photo replaces the earlier one, with its masks."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self.conn.execute("pragma journal_mode=wal")
+        self.conn.executescript(SCHEMA)
+        self.lock = threading.Lock()
+
+    def save(self, user_id: str, photo_key: str, set_code: str, status: str, entry: dict,
+             masks: dict[str, np.ndarray] | None = None, check_photo: bool = False,
+             weight: float | None = None, missed: list[str] = (), guess_model: str | None = None,
+             check: dict | None = None) -> None:
+        now = _now()
+        with self.lock, self.conn:
+            self.conn.execute(
+                "insert into colorings (user_id, photo_key, set_code, status, entry, check_photo, "
+                "weight, missed_parts, guess_model, created_at, updated_at) values "
+                "(?,?,?,?,?,?,?,?,?,?,?) on conflict (user_id, photo_key) do update set "
+                "set_code = excluded.set_code, status = excluded.status, entry = excluded.entry, "
+                "check_photo = excluded.check_photo, weight = excluded.weight, "
+                "missed_parts = excluded.missed_parts, guess_model = excluded.guess_model, "
+                "updated_at = excluded.updated_at",
+                (user_id, photo_key, set_code, status, json.dumps(entry), int(check_photo),
+                 weight, json.dumps(list(missed)), guess_model, now, now))
+            self.conn.execute("delete from coloring_masks where user_id = ? and photo_key = ?",
+                              (user_id, photo_key))
+            for part, m in (masks or {}).items():
+                h, w = m.shape
+                self.conn.execute("insert into coloring_masks values (?,?,?,?,?,?)",
+                                  (user_id, photo_key, part, w, h, mask_png(m)))
+            if check is not None:
+                self.conn.execute(
+                    "insert or replace into check_results values (?,?,?,?,?,?)",
+                    (user_id, photo_key, float(check["matched"]), int(check["total"]),
+                     json.dumps(check["rows"]), now))
+
+    def seen(self, user_id: str) -> set[str]:
+        """Every photo this person saved or skipped."""
+        with self.lock:
+            return {r[0] for r in self.conn.execute(
+                "select photo_key from colorings where user_id = ?", (user_id,))}
+
+    def entry(self, user_id: str, photo_key: str) -> dict | None:
+        with self.lock:
+            r = self.conn.execute("select status, entry, check_photo from colorings where "
+                                  "user_id = ? and photo_key = ?", (user_id, photo_key)).fetchone()
+        return None if r is None else {"status": r[0], "entry": json.loads(r[1]),
+                                       "check_photo": bool(r[2])}
+
+    def masks(self, user_id: str, photo_key: str) -> dict[str, np.ndarray]:
+        with self.lock:
+            rows = self.conn.execute("select part, png from coloring_masks where user_id = ? "
+                                     "and photo_key = ?", (user_id, photo_key)).fetchall()
+        return {p: png_mask(b) for p, b in rows}
+
+    def colored_count(self, user_id: str) -> int:
+        """Photos this person saved (not skipped): the check cadence counts these."""
+        with self.lock:
+            return self.conn.execute("select count(*) from colorings where user_id = ? and "
+                                     "status != 'skipped'", (user_id,)).fetchone()[0]
+
+    def checks(self, user_id: str) -> list[tuple[float, int]]:
+        with self.lock:
+            return [(float(m), int(t)) for m, t in self.conn.execute(
+                "select matched, total from check_results where user_id = ?", (user_id,))]
+
+    def set_stats(self, set_code: str) -> dict:
+        with self.lock:
+            photos, people = self.conn.execute(
+                "select count(distinct photo_key), count(distinct user_id) from colorings "
+                "where set_code = ? and status != 'skipped'", (set_code,)).fetchone()
+        return {"colored": photos, "people": people}
+
+    def user_stats(self, user_id: str, set_code: str) -> dict:
+        with self.lock:
+            rows = self.conn.execute(
+                "select missed_parts from colorings where user_id = ? and set_code = ? and "
+                "status != 'skipped'", (user_id, set_code)).fetchall()
+        return {"photos": len(rows), "missed_parts": sum(len(json.loads(r[0])) for r in rows)}
+
+    def answer_masks(self, photo_key: str) -> dict[str, np.ndarray] | None:
+        with self.lock:
+            rows = self.conn.execute("select part, png from answer_masks where photo_key = ?",
+                                     (photo_key,)).fetchall()
+        return {p: png_mask(b) for p, b in rows} if rows else None
+
+    def put_answer_masks(self, photo_key: str, masks: dict[str, np.ndarray]) -> None:
+        with self.lock, self.conn:
+            for part, m in masks.items():
+                h, w = m.shape
+                self.conn.execute("insert or replace into answer_masks values (?,?,?,?,?)",
+                                  (photo_key, part, w, h, mask_png(m)))
+
+    def export(self) -> dict[str, dict[str, dict]]:
+        """{user: {photo_key: marks.json entry}} for every saved (not skipped) coloring, with
+        each person's weight at the time of saving."""
+        out: dict[str, dict[str, dict]] = {}
+        with self.lock:
+            rows = self.conn.execute(
+                "select user_id, photo_key, set_code, status, entry, check_photo, weight "
+                "from colorings where status != 'skipped' order by user_id, photo_key").fetchall()
+        for user, key, set_code, status, entry, check, weight in rows:
+            e = json.loads(entry)
+            e.update(photo_key=key, done=True, set=set_code, check_photo=bool(check),
+                     weight=weight)
+            out.setdefault(user, {})[key] = e
+        return out
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("color-parts", help="Color the parts: build a set's pool and known "
+                                           "answers, export colorings (color_parts.py)")
+    csub = p.add_subparsers(dest="action", required=True)
+    q = csub.add_parser("build", help="write pool-<set>.npz (Vision's guess on the set's "
+                                      "cleared photos) and answers.json (Steve's gold marks)")
+    q.add_argument("--data", required=True, help="the Vision data folder (sae-parts*, "
+                                                 "research-releases, manifest.sqlite)")
+    q.add_argument("--set", default=FIRST_SET, choices=[s.code for s in SETS])
+    q.add_argument("--model", help="the part head (default <data>/sae-parts/"
+                                   "head_nogrid_strict-hymenium-stem/model.pt)")
+    q.add_argument("--out", help="default MV_COLOR_PARTS_DIR or <data>/color-parts")
+    q = csub.add_parser("export", help="every person's colorings as marks.json files")
+    q.add_argument("out", help="the folder to write <user>.marks.json files to")
+    q.add_argument("--store", help="default color-parts.sqlite beside human-feedback.sqlite")
+
+
+def run_cli(args, out=print) -> int:
+    if args.action == "build":
+        data = Path(args.data)
+        dest = Path(args.out) if args.out else (default_dir(data / "manifest.sqlite"))
+        model = Path(args.model) if args.model else (
+            data / "sae-parts" / "head_nogrid_strict-hymenium-stem" / "model.pt")
+        build_pool(data / SET_BY_CODE[args.set].folder, args.set, model,
+                   data / "research-releases" / "v1" / "release.sqlite",
+                   data / "research-releases" / "v1-test" / "release.sqlite",
+                   data / "manifest.sqlite", dest, note=out)
+        build_answers({s.code: data / s.folder for s in SETS}, dest, note=out)
+        return 0
+    if args.action == "export":
+        store = Store(Path(args.store) if args.store else store_path())
+        dest = Path(args.out)
+        dest.mkdir(parents=True, exist_ok=True)
+        for user, marks in store.export().items():
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in user)
+            (dest / f"{safe}.marks.json").write_text(json.dumps(marks, indent=1),
+                                                     encoding="utf-8")
+            out(f"{user}: {len(marks)} photos")
+        return 0
+    return 2
+
+
+def marks_entry(photo_key: str, clicks: dict[str, list[Click]], accepted: bool, note: str = "",
+                views: list[str] = ()) -> dict:
+    """A saved coloring in marks.json's shape."""
+    return {"clicks": {p: [c.saved() for c in cs] for p, cs in clicks.items()},
+            "views": list(views), "done": True, "note": note, "accepted": bool(accepted),
+            "photo_key": photo_key}

@@ -562,6 +562,8 @@ export interface FeedbackMe {
   admin: boolean;
   /** mycomap.org's staff flag: BLAST links open the admin results form. */
   staff?: boolean;
+  /** Color the parts is open to this viewer here (staff, where the server turns it on). */
+  color_parts?: boolean;
   projects: string[];
 }
 
@@ -1527,3 +1529,90 @@ export const num = (v: number | null | undefined) => (v == null ? "–" : v.toLo
 
 /** "backbone/method" key used by the API for one model. */
 export const modelKey = (backbone: string, method: string) => `${backbone}/${method}`;
+
+// --- Color the parts (color_parts_api.py; docs/color-the-parts.md) ----------------------------
+
+/** A saved click: [x, y] (round 1), [x, y, label, size], or [x, y, label, size, grow].
+ *  x, y are 0-1 of the photo; label 1 include, 0 exclude; size 0-2 = SAM's masks smallest
+ *  first (null: SAM's top score); grow = Fill steps. */
+export type PartClick = number[] | (number | null)[];
+
+export interface PartButton { code: string; label: string; color: string }
+
+export interface PartsGuess {
+  grid: [number, number];
+  /** One part code per patch, row by row (0 background). */
+  labels: number[];
+  /** The head's confidence per patch, 0-100. */
+  conf: number[];
+  found: { part: string; label: string; patches: number; sure: number }[];
+  not_found: string[];
+  model: string;
+}
+
+export interface PartsPhoto {
+  photo_key: string;
+  record_key: string;
+  name: string;
+  observation_url: string | null;
+  image: string;
+  width: number;
+  height: number;
+  guess: PartsGuess;
+  queue: PartsQueue;
+}
+
+export type PartsQueue = "mine" | "unsure";
+
+export interface PartsCheckScore {
+  checks: number; matched: number; total: number;
+  score: number | null; weight: number | null; full: boolean;
+}
+
+export interface PartsMe { photos: number; missed_parts: number; check: PartsCheckScore }
+
+export interface PartsState {
+  set: string;
+  sets: { code: string; label: string; open: boolean; photos: number; check_photos: number }[];
+  parts: PartButton[];
+  other_parts: PartButton[];
+  round: { colored: number; people: number; target: number };
+  queues: Record<PartsQueue, number>;
+  me: PartsMe;
+  sam: { installed: boolean; loaded: boolean; device: string };
+  model: string;
+}
+
+export interface PartsRung { size: number | null; grow: number; area: number }
+
+export interface PartsMask {
+  png: string; width: number; height: number; area: number;
+  ladder: { index: number; at: number; rungs: PartsRung[] };
+}
+
+export interface PartsCheckRow {
+  part: string; label: string; result: "matched" | "partly" | "missed"; iou: number;
+  instead: string | null; instead_label: string | null; tip: string | null;
+}
+
+export interface PartsSaved {
+  saved: boolean;
+  status: "done" | "accepted";
+  missed_parts: string[];
+  missed_labels: string[];
+  check: null | { rows: PartsCheckRow[]; matched: number; total: number;
+                  expert: Record<string, string>; yours: Record<string, string> };
+  me: PartsMe;
+}
+
+export const colorPartsApi = {
+  state: (set: string) => getJson<PartsState>(`/api/color-parts/state?set=${encodeURIComponent(set)}`),
+  next: (set: string, queue: PartsQueue) =>
+    getJson<{ photo: PartsPhoto | null; reason?: string }>(
+      `/api/color-parts/next?set=${encodeURIComponent(set)}&queue=${queue}`),
+  warm: (photo_key: string) => postJson<{ ready: boolean; seconds: number }>("/api/color-parts/warm", { photo_key }),
+  mask: (photo_key: string, clicks: PartClick[]) => postJson<PartsMask>("/api/color-parts/mask", { photo_key, clicks }),
+  save: (body: { photo_key: string; clicks: Record<string, PartClick[]>; accepted: boolean; note?: string }) =>
+    postJson<PartsSaved>("/api/color-parts/save", body),
+  skip: (photo_key: string) => postJson<{ skipped: boolean }>("/api/color-parts/skip", { photo_key }),
+};

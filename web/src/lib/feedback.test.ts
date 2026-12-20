@@ -225,7 +225,7 @@ const allQueues = () => [
 ];
 
 test("Photos is the first tab and holds exactly the three photo reviews, in a fixed order", () => {
-  assert.deepEqual(FEEDBACK_TABS.map((t) => t.code), ["photos", "taxonomy"]);
+  assert.deepEqual(FEEDBACK_TABS.map((t) => t.code), ["photos", "taxonomy", "parts"]);
   const groups = tabSections(allQueues(), "photos");
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0].types.map((t) => t.type), ["non_specimen_photo", "recovered_label", "photo_view"]);
@@ -288,6 +288,20 @@ test("the page opens on Photos unless the viewer picks a tab or a link points el
   assert.equal(tabParam("?tab=Taxonomy"), null);
   assert.equal(tabParam("?tab=<x>"), null);
   assert.equal(tabParam(""), null);
+});
+
+test("Color the parts is a tab only for viewers the server says may color (staff, where it is on)", () => {
+  const none = { picked: null, param: null, linkQueue: null };
+  assert.deepEqual(tabsFor({ taxonomy: true, color_parts: true }), ["photos", "taxonomy", "parts"]);
+  assert.deepEqual(tabsFor({ taxonomy: true, color_parts: false }), ["photos", "taxonomy"]);
+  assert.deepEqual(tabsFor({ taxonomy: true }), ["photos", "taxonomy"], "a server that does not say: no tab");
+  assert.deepEqual(tabsFor({ taxonomy: false, color_parts: false }), ["photos"]);
+  assert.equal(tabParam("?tab=parts"), "parts");
+  assert.equal(openTab({ ...none, param: "parts", tabs: tabsFor({ taxonomy: true, color_parts: true }) }), "parts");
+  assert.equal(openTab({ ...none, param: "parts", tabs: tabsFor({ taxonomy: true }) }), "photos",
+               "a ?tab=parts link without the tab lands on Photos");
+  assert.equal(tabOpen(allQueues(), "parts"), 0, "no review queue sits on the parts tab");
+  assert.deepEqual(tabSections(allQueues(), "parts"), [], "the parts tab shows no queue cards");
 });
 
 // --- "Show Vision's answer" ----------------------------------------------------------------
