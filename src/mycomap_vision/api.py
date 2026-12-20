@@ -387,7 +387,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                excluded_unsealed: bool | None = None,
                e17: "e17review.Settings | None | bool" = True,
                tree_identifier: "trees.TreeIdentifier | None | bool" = True,
-               life_identifier: "life.LifeIdentifier | None | bool" = True) -> FastAPI:
+               life_identifier: "life.LifeIdentifier | None | bool" = True,
+               color_parts: "color_parts_api.Settings | None | bool" = True) -> FastAPI:
     """`background` starts, when their settings are present, the photographers'-answers
     sync (MV_ORG_BASE_URL + MV_ORG_VISION_KEY, every MV_PERMISSIONS_SYNC_SECONDS,
     default 300) and the licence refresh (MV_LICENSE_REFRESH_HOURS, off by default).
@@ -3403,6 +3404,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             cached_mo_place), inat_names=feedback_inat_names or name_context.InatNames(),
         note=note)
     app.state.feedback_requests = feedback_requests
+
+    # Color the parts (color_parts_api.py, docs/color-the-parts.md; Steve, 2026-12-19): the
+    # third Human Feedback tab, staff only, off unless MV_COLOR_PARTS=1 and a pool is built.
+    # SAM runs here on CPU, loaded on first use and unloaded when idle (color_parts_sam.py).
+    from . import color_parts_api
+    if color_parts is True:
+        color_parts = color_parts_api.Settings.from_settings(manifest_path)
+    elif not color_parts:
+        color_parts = color_parts_api.Settings(False, Path("."), Path("."))
+    color_parts_api.register(app, settings=color_parts, photos=review_photos, linked=linked_of,
+                             note=note)
     if feedback_warm:
         # The photo queues read in the background (feedback_lists.Warmer): at startup once the
         # preload is done, after a seed, a reopen or a system close, and after another

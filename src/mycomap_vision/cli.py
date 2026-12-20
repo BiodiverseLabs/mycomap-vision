@@ -3501,10 +3501,14 @@ def main(argv: list[str] | None = None) -> int:
     occtune.add_commands(sub)       # build-occurrence, tune-occurrence, ...
     from . import e17review
     e17review.add_commands(sub)     # e17 load / export / status / new-token
+    from . import color_parts
+    color_parts.add_commands(sub)   # color-parts build / export
 
     args = parser.parse_args(argv)
     if args.command == "e17":                 # its own store and packet only: no manifest
         return e17review.run_cli(args)
+    if args.command == "color-parts":         # reads the data folder; its own store
+        return color_parts.run_cli(args)
     if args.command == "identify-log":        # its own store only: no manifest
         cmd_identify_log(args)
         return 0
