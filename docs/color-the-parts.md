@@ -68,7 +68,9 @@ include point and returns one mask).
   second. Embeddings are kept for the last 8 photos.
 - One SAM job at a time (a lock), so coloring cannot crowd out identification.
 - Unloaded after 10 minutes without a request (model and embeddings dropped).
-- Needs the `parts` extra (`transformers==4.57.1`, the same pin as `slipcrop`). Without it the
+- Needs the `parts` extra (`transformers==5.24.1`: the newest that takes the box's
+  huggingface_hub 2.0.0 as it is; 4.57.1 would take it back to 0.36.2 under open_clip. Real SAM
+  gave the same masks on both over 12 of Steve's gold photos). Without it the
   mask routes answer 503 and the page says SAM is not installed here. `provision.sh` installs
   it and downloads `facebook/sam-vit-base` into the box's `HF_HOME` (the box runs with
   `HF_HUB_OFFLINE=1`, so SAM must be there before the first click).

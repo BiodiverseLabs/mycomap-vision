@@ -21,7 +21,7 @@ embed = ["torch", "torchvision", "timm>=1.0", "open_clip_torch>=2.24", "pillow",
 # never the box. OWLv2 + SAM need transformers; the timings were made with 4.57.1.
 slipcrop = ["transformers==4.57.1"]
 # Color the parts' click-to-mask (color_parts_sam.py): SAM on CPU in the API process.
-parts = ["transformers==4.57.1"]
+parts = ["transformers==5.24.1"]
 
 [project.scripts]
 mv = "mycomap_vision.cli:main"

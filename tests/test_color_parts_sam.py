@@ -123,3 +123,35 @@ def test_sam_and_its_embeddings_are_dropped_after_ten_idle_minutes():
     assert not m.loaded and not m.cache
     m.warm("a", lambda: "im")             # the next request loads it again
     assert loads == [1, 1] and model.embeds == 2
+
+
+def _real_sam_here() -> bool:
+    """transformers installed and SAM's weights already in the local cache (never downloaded
+    by a test)."""
+    import importlib.util
+    if importlib.util.find_spec("transformers") is None:
+        return False
+    from huggingface_hub import try_to_load_from_cache
+    return isinstance(try_to_load_from_cache(cs.SAM_MODEL, "config.json"), str)
+
+
+@pytest.mark.skipif(not _real_sam_here(), reason="needs transformers and SAM's cached weights")
+def test_the_installed_transformers_runs_sam_and_a_click_colors_the_shape_clicked(monkeypatch):
+    """The real SamModel/SamProcessor of whatever transformers is installed (the box's pin):
+    a click on a dark disc off the centre of a light ground comes back as that disc, on
+    the CPU."""
+    from PIL import Image, ImageDraw
+
+    from mycomap_vision import color_parts as cp
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    im = Image.new("RGB", (320, 240), (225, 220, 205))
+    ImageDraw.Draw(im).ellipse((25, 135, 95, 205), fill=(90, 50, 30))
+    disc = np.zeros((240, 320), bool)
+    yy, xx = np.mgrid[:240, :320]
+    disc[((xx - 60) / 35) ** 2 + ((yy - 170) / 35) ** 2 <= 1] = True
+    m = cs.SamMasker(watch=False)
+    sam = lambda p, l, mm: m.masks("disc", lambda: im, p, l, mm)  # noqa: E731
+    mask = cp.part_mask(sam, 320, 240, [cp.start_click(60 / 320, 170 / 240)])
+    assert str(next(m.model.parameters()).device) == "cpu"
+    iou = (mask & disc).sum() / (mask | disc).sum()
+    assert iou > 0.85, iou
