@@ -48,24 +48,27 @@ test("a species at 70% or more is the headline, with genus and family under it",
   assert.equal(a.inPlay, null, "nothing finer than species to list");
 });
 
-test("a species just under 70% with a runner-up at 20% or more is not settled", () => {
+test("a species just under 70% leading the runner-up by under 30 points is not settled", () => {
   const r = result({
     family: [c("Amanitaceae", 0.97)], genus: [c("Amanita", 0.95)],
-    species: [c("Amanita muscaria", 0.699), c("Amanita persicina", 0.25)],
+    species: [c("Amanita muscaria", 0.699), c("Amanita persicina", 0.4)],
   });
   assert.equal(answerFor(r, fungus)!.headline?.rank, "genus");
 });
 
-// Steve, 2026-10-18: one rule with the app and .org collection importance. A species is
-// settled at 70% outright, or at 50% with the runner-up below 20%; genus and family at 70%.
-test("the species rule: 50% with the runner-up below 20%, or 70% outright", () => {
-  assert.equal(isSettled("species", 0.62, 0.07), true, "the screenshot");
-  assert.equal(isSettled("species", 0.55, 0.21), false);
-  assert.equal(isSettled("species", 0.55, 0.19), true);
-  assert.equal(isSettled("species", 0.55, 0.2), false, "the runner-up must be below 20%");
-  assert.equal(isSettled("species", 0.72, 0.25), true, "settled outright");
-  assert.equal(isSettled("species", 0.49, 0.05), false);
-  assert.equal(isSettled("species", 0.5, null), true, "no other name known");
+// Steve, 2026-12-20: a species is settled at 70% outright, or leading the runner-up by 30
+// points at any chance (was 50% with the runner-up below 20%); genus and family at 70%.
+test("the species rule: a 30-point lead at any chance, or 70% outright", () => {
+  assert.equal(isSettled("species", 0.62, 0.07), true, "the 2026-10-18 screenshot");
+  assert.equal(isSettled("species", 0.49, 0.02), true, "the 2026-12-19 screenshot");
+  assert.equal(isSettled("species", 0.35, 0.05), true, "30 points under 50%");
+  assert.equal(isSettled("species", 0.35, 0.06), false, "29 points");
+  assert.equal(isSettled("species", 0.62, 0.32), true, "exactly 30 points, despite float error");
+  assert.equal(isSettled("species", 0.55, 0.26), false);
+  assert.equal(isSettled("species", 0.55, 0.2), true, "the runner-up may now reach 20%");
+  assert.equal(isSettled("species", 0.72, 0.45), true, "settled outright");
+  assert.equal(isSettled("species", 0.3, null), true, "no other name known: the lead is the top");
+  assert.equal(isSettled("species", 0.85, 0.01, 1), false, "one photo still needs 90%");
   assert.equal(isSettled("species", null, null), false, "a withheld chance");
   assert.equal(isSettled("genus", 0.69, 0.01), false, "genus still needs 70%");
   assert.equal(isSettled("genus", 0.6, 0.01), false);

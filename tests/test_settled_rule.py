@@ -52,14 +52,18 @@ def test_the_screenshot_case_headlines_the_species():
 
 
 def test_the_species_rule_and_the_genus_rule():
-    # Steve, 2026-10-18: one rule with the app and .org collection importance.
+    # Steve, 2026-12-20: a species leading the next by 30 points is settled at any chance.
     assert settled.settled("species", 0.62, 0.07)
-    assert not settled.settled("species", 0.55, 0.21)
-    assert settled.settled("species", 0.55, 0.19)
-    assert not settled.settled("species", 0.55, 0.20), "the runner-up must be below 0.20"
-    assert settled.settled("species", 0.72, 0.25), "0.70 is settled outright"
-    assert not settled.settled("species", 0.49, 0.05)
-    assert settled.settled("species", 0.5, None), "no other name known"
+    assert settled.settled("species", 0.49, 0.02), "the 2026-12-19 screenshot: 49% against 2%"
+    assert settled.settled("species", 0.35, 0.05), "a 30-point lead under 50%"
+    assert not settled.settled("species", 0.35, 0.06), "a 29-point lead"
+    assert settled.settled("species", 0.62, 0.32), "exactly 30 points, despite float error"
+    assert not settled.settled("species", 0.55, 0.26)
+    assert settled.settled("species", 0.55, 0.20), "the runner-up may now reach 20%"
+    assert settled.settled("species", 0.72, 0.45), "0.70 is settled outright"
+    assert settled.settled("species", 0.3, None), "no other name known: the lead is the top"
+    assert not settled.settled("species", 0.29, None)
+    assert not settled.settled("species", 0.85, 0.01, photos=1), "one photo still needs 0.90"
     assert not settled.settled("genus", 0.69, 0.01), "genus still needs 0.70"
     assert not settled.settled("genus", 0.6, 0.01) and not settled.settled("family", 0.6, None)
     assert settled.settled("genus", 0.70, 0.29) and settled.settled("family", 0.70, None)
@@ -81,8 +85,8 @@ def test_the_hint_never_calls_a_settled_species_open():
 def test_the_models_doc_states_the_rule_and_keeps_confident_at():
     [model] = apiv1.models_doc({"name": "MycoMap Vision"}, {}, {}, {})["models"]
     assert model["confident_at"] == 0.70
-    assert model["confident_rule"] == {"species": {"outright": 0.7, "min": 0.5,
-                                                   "runner_up_below": 0.2, "one_photo": 0.9},
+    assert model["confident_rule"] == {"species": {"outright": 0.7, "lead_at_least": 0.3,
+                                                   "one_photo": 0.9},
                                        "genus": 0.7, "family": 0.7}
 
 
@@ -92,6 +96,5 @@ def test_the_website_holds_the_same_numbers():
     def const(name):
         return float(re.search(rf"export const {name} = ([0-9.]+);", src).group(1))
     assert const("SETTLED") == settled.SETTLED_AT
-    assert const("SPECIES_SETTLED_MIN") == settled.SPECIES_SETTLED_MIN
-    assert const("SPECIES_RUNNER_UP_MAX") == settled.SPECIES_RUNNER_UP_MAX
+    assert const("SPECIES_LEAD_MIN") == settled.SPECIES_LEAD_MIN
     assert const("ONE_PHOTO_SPECIES_MIN") == settled.ONE_PHOTO_SPECIES_MIN

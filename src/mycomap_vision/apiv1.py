@@ -307,8 +307,8 @@ class PhotoWindow:
 
 
 # Steve's answer-headline rule (settled.py; docs/api.md §4): genus and family at 0.70
-# (2026-10-11); species at 0.70, or at 0.50 with the runner-up below 0.20 (Steve,
-# 2026-10-18: one rule with the app and .org collection importance).
+# (2026-10-11); species at 0.70, or leading the runner-up species by 0.30 at any chance
+# (Steve, 2026-12-20; was 0.50 with the runner-up below 0.20 from 2026-10-18).
 CONFIDENT_AT = SETTLED_AT  # genus and family; kept in GET /api/v1/models for compatibility
 CONFIDENT_RANKS = SETTLED_RANKS     # coarse to fine
 
@@ -317,8 +317,8 @@ def mark_confident(result: dict) -> dict:
     """Adds `confident` to every candidate and the top-level `answer` (docs/api.md §4).
     A rank's top name is confident when the find is a fungus by the gate (or the gate
     didn't run) and it is settled (settled.py): genus and family at CONFIDENT_AT; species
-    at CONFIDENT_AT, or at SPECIES_SETTLED_MIN with every other species (in `ranks` or
-    `likely`) below SPECIES_RUNNER_UP_MAX, and never a species far from every DNA record of
+    at CONFIDENT_AT, or leading every other species (in `ranks` or `likely`) by at least
+    SPECIES_LEAD_MIN, and never a species far from every DNA record of
     it (its place cue's `far_from_known`). `answer` is the finest confident rank. A
     withheld confidence (None) is never confident, nor is any rank outside
     CONFIDENT_RANKS."""
