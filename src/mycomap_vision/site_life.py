@@ -14,9 +14,12 @@ These names are never MycoMap Vision's: no chance is stated, and they never ente
 answers, their statistics or the research pages. The developer API keeps its own route
 (/api/v1/identify/life, life_api.py), which a caller chooses.
 
-The state or province, used only to re-rank names by what is recorded there, comes from a grid of
-MycoMap's own reference records (`places.npz` in the list's folder, `mv life places`); without it,
-names are not re-ranked. Off unless MV_SITE_LIFE is set and the list is served (MV_LIFE_DIR).
+The state or province, used only to re-rank names by what is recorded there, comes from a grid
+built from public boundary files: US Census counties and Statistics Canada census divisions
+(`places.npz` in the list's folder, `mv life places FOLDER --boundaries ...`); without it, names
+are not re-ranked. The older grid from the reference records' own stated states
+(`--from-records`) is kept only as a fallback: where a state has few records, its neighbour's
+records claim it (12 Delaware records let New Jersey's take most of Delaware). Off unless MV_SITE_LIFE is set and the list is served (MV_LIFE_DIR).
 """
 
 from __future__ import annotations
@@ -24,14 +27,20 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+import gzip
+import hashlib
+import json
+
 import numpy as np
 
 from . import config, life
 
 SWITCH = "MV_SITE_LIFE"
 PLACES = "places.npz"
-STEP = 0.05                 # degrees a grid cell (~5 km); half-degree cells put border cities wrong
-REACH = 80                  # cells an empty one may borrow its nearest state from (~400 km)
+STEP = 0.05                 # records grid: degrees a cell (~5 km); half-degree cells put border cities wrong
+REACH = 80                  # records grid: cells an empty one may borrow its nearest state from (~400 km)
+BOUNDARY_STEP = 0.02        # boundaries grid: degrees a cell (~2 km)
+BOUNDARY_REACH = 50         # boundaries grid: cells a water or edge cell may borrow from (1 degree)
 ECOLOGY_TYPES = ("habitat", "not_fungus")   # photo-type tags that may show the host or setting
 LIFE_KEYS = ("answer", "likely_genus", "suggestions", "summary", "region")
 
@@ -41,16 +50,20 @@ def switched_on() -> bool:
 
 
 class Places:
-    """A state or province for a point, from a grid of reference records' own states."""
+    """A state or province for a point, from a grid of cells (the step is read from the file).
+    `sources`: what the grid was made from, kept in the file for provenance."""
 
-    def __init__(self, lat0: float, lng0: float, step: float, codes: list[str], grid: np.ndarray):
+    def __init__(self, lat0: float, lng0: float, step: float, codes: list[str], grid: np.ndarray,
+                 sources: list[str] | tuple = ()):
         self.lat0, self.lng0, self.step, self.codes, self.grid = lat0, lng0, step, codes, grid
+        self.sources = list(sources)
 
     @classmethod
     def load(cls, path: Path) -> "Places":
         z = np.load(path, allow_pickle=False)
+        sources = [str(c) for c in z["sources"]] if "sources" in z.files else []
         return cls(float(z["lat0"]), float(z["lng0"]), float(z["step"]),
-                   [str(c) for c in z["codes"]], z["grid"])
+                   [str(c) for c in z["codes"]], z["grid"], sources)
 
     def at(self, lat: float | None, lng: float | None) -> str | None:
         if lat is None or lng is None:
@@ -63,8 +76,26 @@ class Places:
         return self.codes[k - 1] if k > 0 else None
 
     def save(self, path: Path) -> None:
+        extra = {"sources": np.array(self.sources)} if self.sources else {}
         np.savez_compressed(path, lat0=self.lat0, lng0=self.lng0, step=self.step,
-                            codes=np.array(self.codes), grid=self.grid)
+                            codes=np.array(self.codes), grid=self.grid, **extra)
+
+
+def _spread(grid: np.ndarray, reach: int) -> np.ndarray:
+    """Each empty cell takes its nearest filled one's state, a cell at a time up to `reach`
+    cells away (four-way steps), never round the grid's edge."""
+    rows, cols = grid.shape
+    filled = grid.copy()
+    for _ in range(reach):
+        grown = filled.copy()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            shifted = np.zeros_like(filled)      # moved one cell, never wrapped round the edge
+            shifted[max(di, 0):rows + min(di, 0), max(dj, 0):cols + min(dj, 0)] = \
+                filled[max(-di, 0):rows + min(-di, 0), max(-dj, 0):cols + min(-dj, 0)]
+            take = (grown == 0) & (shifted > 0)
+            grown[take] = shifted[take]
+        filled = grown
+    return filled
 
 
 def build_places(points, regions: dict[str, str], *, lat0: float = 14.0, lat1: float = 84.0,
@@ -90,17 +121,78 @@ def build_places(points, regions: dict[str, str], *, lat0: float = 14.0, lat1: f
     grid = np.zeros((rows, cols), np.uint8)
     for (i, j), c in votes.items():
         grid[i, j] = index[c.most_common(1)[0][0]]
-    filled = grid.copy()
-    for _ in range(reach):                    # grow each state a cell at a time into empty cells
-        grown = filled.copy()
-        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            shifted = np.zeros_like(filled)      # moved one cell, never wrapped round the edge
-            shifted[max(di, 0):rows + min(di, 0), max(dj, 0):cols + min(dj, 0)] = \
-                filled[max(-di, 0):rows + min(-di, 0), max(-dj, 0):cols + min(-dj, 0)]
-            take = (grown == 0) & (shifted > 0)
-            grown[take] = shifted[take]
-        filled = grown
-    return Places(lat0, lng0, step, codes, filled)
+    return Places(lat0, lng0, step, codes, _spread(grid, reach), ["reference records"])
+
+
+def read_boundaries(paths) -> tuple[list[dict], list[str]]:
+    """Features and source lines from boundary files: GeoJSON-like JSON (gzipped or not) whose
+    features carry a postal `stateCode` (at the top or in `properties`) and a Polygon or
+    MultiPolygon `geometry` in WGS84 longitude, latitude. Each file's source line is its own
+    `source` text, else its name, with its sha256 so the grid says exactly what it came from."""
+    features, sources = [], []
+    for path in paths:
+        path = Path(path)
+        raw = path.read_bytes()
+        data = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+        for f in data["features"]:
+            code = f.get("stateCode") or (f.get("properties") or {}).get("stateCode")
+            features.append({"stateCode": code, "geometry": f["geometry"]})
+        sources.append(f"{path.name} sha256:{hashlib.sha256(raw).hexdigest()[:16]}: "
+                       f"{data.get('source') or 'no source line'}")
+    return features, sources
+
+
+def _outer_rings(geometry: dict):
+    """Each polygon's outer ring, west of the antimeridian. Holes are left out: in county and
+    census-division files a hole is another division of the same state, or water, which the
+    spread fills. A ring crossing the antimeridian (the Aleutians) keeps its western points."""
+    polys = geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+    for poly in polys:
+        ring = np.asarray(poly[0], float)
+        if (ring[:, 0] > 0).any() and (ring[:, 0] < 0).any():
+            ring = ring[ring[:, 0] <= 0]
+        if len(ring) >= 3 and ring[:, 0].max() <= 0:
+            yield ring
+
+
+def build_places_from_boundaries(features, regions: dict[str, str], *, lat0: float = 14.0,
+                                 lat1: float = 84.0, lng0: float = -170.0, lng1: float = -50.0,
+                                 step: float = BOUNDARY_STEP, reach: int = BOUNDARY_REACH,
+                                 sources: list[str] | tuple = ()) -> Places:
+    """The grid from boundary polygons (`read_boundaries`): each cell takes the state whose
+    county or division holds the cell's centre (the first polygon to claim it), then water and
+    edge cells take their nearest state within `reach` cells. A state code not in `regions`
+    (PR, GU, VI, AS, MP) is skipped. Unlike the records grid, a state with few records is still
+    its own: the line is drawn by the boundary, not by who collected nearby."""
+    codes = sorted(regions)
+    index = {c: i + 1 for i, c in enumerate(codes)}
+    rows, cols = int(round((lat1 - lat0) / step)), int(round((lng1 - lng0) / step))
+    grid = np.zeros((rows, cols), np.uint8)
+    for f in features:
+        k = index.get(f.get("stateCode"))
+        if k is None:
+            continue
+        for ring in _outer_rings(f["geometry"]):
+            i0 = max(int(np.floor((ring[:, 1].min() - lat0) / step)), 0)
+            i1 = min(int(np.floor((ring[:, 1].max() - lat0) / step)) + 1, rows)
+            j0 = max(int(np.floor((ring[:, 0].min() - lng0) / step)), 0)
+            j1 = min(int(np.floor((ring[:, 0].max() - lng0) / step)) + 1, cols)
+            if i0 >= i1 or j0 >= j1:
+                continue
+            x1, y1 = ring[:, 0], ring[:, 1]
+            x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
+            sub = grid[i0:i1, j0:j1]
+            xc = lng0 + (np.arange(j0, j1) + .5) * step          # cell centres
+            for r, i in enumerate(range(i0, i1)):                  # scanline at the centre row
+                y = lat0 + (i + .5) * step
+                m = (y1 <= y) != (y2 <= y)                         # edges crossing this row
+                if not m.any():
+                    continue
+                xs = np.sort(x1[m] + (y - y1[m]) * (x2[m] - x1[m]) / (y2[m] - y1[m]))
+                inside = np.searchsorted(xs, xc) % 2 == 1          # odd crossings to the west
+                row = sub[r]
+                row[inside & (row == 0)] = k
+    return Places(lat0, lng0, step, codes, _spread(grid, reach), list(sources))
 
 
 class SiteLife:

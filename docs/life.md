@@ -151,12 +151,35 @@ API is unchanged either way: `POST /api/v1/identify` keeps pointing to `/identif
 - **Failure:** any error leaves the fungus answer as it is, with `[site-life] not added` in the
   log.
 - **State or province:** names are re-ranked by the place given only if the folder holds
-  `places.npz`, a grid of 0.05° cells (~5 km) holding the state most reference records in the
-  cell name, spread up to 80 cells into empty ones. It is made from the manifest's records:
-  coordinates and state names only.
+  `places.npz`, a grid of 0.02° cells (~2 km), read once when the service starts (the step is
+  read from the file). Since 2026-12-20 it is built from boundary files: each cell takes the
+  state or province whose county (US) or census division (Canada) holds the cell's centre, and
+  water and edge cells then take their nearest state within 1° (50 cells). Codes outside the
+  list's states and provinces (PR, VI, GU, AS, MP) are skipped.
 
   ```bash
-  mv life places OUT        # writes OUT/places.npz, about 32 KB
+  mv life places OUT --boundaries us_counties_2023.json.gz ca_census_divisions_2021.json.gz
+  # writes OUT/places.npz, about 120 KB, in about 10 s
   ```
 
-  Spot checks on 19 cities: 18 right; Windsor, Ontario reads as Michigan.
+  The files are GeoJSON-like JSON, gzipped or not, whose features carry a postal `stateCode`
+  (at the top or in `properties`) and a Polygon or MultiPolygon in WGS84; a top-level `source`
+  line is kept. They are not in this repo: they are the simplified copies mycomap.org's API
+  server bundles, made from
+  - US Census Bureau cartographic boundary file `cb_2023_us_county_5m` (public domain);
+  - Statistics Canada 2021 Census boundary file `lcd_000b21a_e`, census divisions. Contains
+    information licensed under the Open Government Licence – Canada.
+
+  Any copy in that shape will do. The grid keeps each file's name, sha256 and source line in
+  its `sources`, so a `places.npz` says what it came from; it is derived from them, and anything
+  showing or handing it on carries the StatCan attribution above.
+
+  Checks: 24 border cities right (Dover and Bethany Beach DE, Windsor ON / Detroit, Texarkana,
+  Bristol VA, Lake Tahoe NV, Point Roberts WA, Ottawa / Gatineau, Ocean City MD, ...), and it
+  agrees with 99.83% of 170,987 reference records' stated states (the rest look like record
+  errors: DC at Washington State coordinates, NE at Missouri points).
+
+  The older grid, 0.05° cells holding the state most reference records in the cell name, spread
+  up to 80 cells, is kept only as a fallback (`mv life places OUT --from-records`). It is wrong
+  wherever a state has few records: with 12 Delaware records, New Jersey's records across the
+  bay claimed most of Delaware (Dover and Bethany Beach read NJ); 16 of the 24 checks right.
