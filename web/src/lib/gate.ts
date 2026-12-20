@@ -31,6 +31,15 @@ export function gateBanner(r: Pick<IdentifyResult, "gate"> & Partial<Pick<Identi
         "a general model of living things makes of these photos.",
     };
   }
+  if (r.other_life && g.verdict === "unsure") {
+    return {
+      verdict: "unsure",
+      title: g.message ?? "Not sure this is a fungus.",
+      body: "Below: what a general model of living things makes of these photos, then MycoMap's " +
+        "closest DNA-verified look-alikes, without a stated chance: the stated chances hold only " +
+        "for photos of fungi.",
+    };
+  }
   if (g.looks_like === "slime") {
     return {
       verdict: g.verdict,

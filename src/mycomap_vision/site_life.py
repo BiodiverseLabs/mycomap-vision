@@ -2,7 +2,10 @@
 
 When MycoMap Vision decides that no photo of a find shows a fungus, or that it looks like a slime
 mould, the Identify page answers with what the general names of life (life.py) make of the photos
-(`other_life`), instead of stopping at "not a fungus". In a fungus find, a photo left out as no
+(`other_life`), instead of stopping at "not a fungus". A find the gate is unsure of gets them too
+(Steve, 2026-12-20), unless the general names themselves read it as a fungus: then MycoMap's own
+look-alikes are the answer, and "Not a fungus? Likely genus Amanita" would contradict itself. In a
+fungus find, a photo left out as no
 fungus, or tagged a habitat photo (the host tree, the moss it grows in), gets an Ecology note
 (`per_photo[i].ecology`) when the general names are sure of its genus.
 
@@ -212,7 +215,8 @@ class SiteLife:
 
     def add(self, result: dict, bases: list, lat: float | None = None,
             lng: float | None = None) -> dict:
-        """`result` with `other_life` for a find with no fungus (or a slime mould), else with
+        """`result` with `other_life` for a find with no fungus, a slime mould, or one the gate is
+        unsure of that the general names don't read as a fungus; else with
         Ecology notes on its left-out photos. `bases`: each photo's BioCLIP 2.5 vector, in the
         order sent; None where there is none, and then nothing is added."""
         gate = result.get("gate") or {}
@@ -220,10 +224,14 @@ class SiteLife:
         if verdict is None or not bases:
             return result
         region = self.region(lat, lng)
-        if verdict == "not_fungus" or gate.get("looks_like") == "slime":
+        if verdict in ("not_fungus", "unsure") or gate.get("looks_like") == "slime":
             if any(b is None for b in bases):
                 return result
             out = self.identifier.identify(np.stack([np.asarray(b) for b in bases]), region)
+            # Unsure and not a slime mould: only when the general names don't read a fungus.
+            if (verdict == "unsure" and gate.get("looks_like") != "slime"
+                    and life_kind(out) in (None, life.FUNGUS)):
+                return result
             result["other_life"] = {k: out[k] for k in LIFE_KEYS}
             return result
         if verdict != "fungus":
@@ -248,6 +256,20 @@ def ecology_photo(p: dict) -> bool:
     return ((p.get("photo_type") or {}).get("type") in ECOLOGY_TYPES)
 
 
+def life_kind(out: dict) -> str | None:
+    """What the general names read the photos as (life.KINDS): the answer's kind, else the
+    first suggestion in the likely genus, else the first suggestion."""
+    answer = out.get("answer") or {}
+    if answer.get("kind"):
+        return answer["kind"]
+    suggestions = out.get("suggestions") or []
+    genus = out.get("likely_genus")
+    if genus:
+        return next((s["kind"] for s in suggestions if s["name"].split(" ")[0] == genus["name"]),
+                    None)
+    return suggestions[0]["kind"] if suggestions else None
+
+
 def ecology_note(out: dict) -> dict | None:
     """The genus the general names are sure of, and the species when sure; None when unsure, or
     when it reads a fungus (that is MycoMap Vision's to name)."""
@@ -255,9 +277,7 @@ def ecology_note(out: dict) -> dict | None:
     if not genus or not genus.get("sure"):
         return None
     answer = out.get("answer") or {}
-    kind = answer.get("kind") or next(
-        (s["kind"] for s in out.get("suggestions") or []
-         if s["name"].split(" ")[0] == genus["name"]), None)
+    kind = life_kind(out)
     if kind in (None, life.FUNGUS):
         return None
     pick = ("name", "common_name", "inat_taxon_id")

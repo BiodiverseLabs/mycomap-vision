@@ -1,6 +1,7 @@
 """The website names other life (site_life.py; Steve, 2026-12-17): a find with no fungus, or a
 slime mould, gets `other_life`; a photo of a fungus find left out as no fungus, or tagged a
-habitat photo, gets an Ecology note when the general names are sure of its genus. Off unless
+habitat photo, gets an Ecology note when the general names are sure of its genus. A find the
+gate is unsure of gets `other_life` too, unless the general names read it as a fungus. Off unless
 MV_SITE_LIFE is set; never on the developer API's fungus route; the state comes from the
 reference records' own grid."""
 
@@ -21,12 +22,15 @@ from mycomap_vision.phototypes import PhotoTagger
 from test_api_photo_types import BANDS, CLASSES
 
 HABITAT_BEETLE = 201            # a beetle photo the tagger calls a habitat photo
+UNSURE_BEETLE = 202             # a beetle photo the gate is unsure of
+UNSURE_MUSHROOM = 203           # a mushroom photo the gate is unsure of
 
 
 def life_vector(red: int) -> np.ndarray:
     """The general names' reading of a test photo, by its red value."""
     return {BEETLE: photo(n0=1.0), HABITAT_BEETLE: photo(n0=1.0, n1=0.3), SLIME: photo(n3=1.0),
-            MUSHROOM: photo(n4=1.0)}[red]
+            MUSHROOM: photo(n4=1.0), UNSURE_BEETLE: photo(n0=1.0, n7=0.5),
+            UNSURE_MUSHROOM: photo(n4=1.0, n7=0.5)}[red]
 
 
 def red_of(item) -> int:
@@ -56,7 +60,9 @@ class Gate:
     def judge(self, base_vectors):
         out = []
         for v in np.asarray(base_vectors):
-            if v[4] > 0.5 or v[1] > 0.1:          # a mushroom, or the habitat photo kept in
+            if v[7] > 0.3:                        # a photo it can't tell
+                out.append({"verdict": "unsure", "p_fungus": 0.3, "message": None})
+            elif v[4] > 0.5 or v[1] > 0.1:          # a mushroom, or the habitat photo kept in
                 out.append({"verdict": "fungus", "p_fungus": 0.97, "message": None})
             elif v[3] > 0.5:
                 out.append({"verdict": "not_fungus", "p_fungus": 0.1, "message": None,
@@ -170,11 +176,54 @@ def test_a_slime_mould_gets_them_too():
     assert "other_life" in out
 
 
-@pytest.mark.parametrize("verdict", ["unsure", None])
-def test_a_find_the_gate_is_unsure_of_or_didn_t_judge_gets_nothing(verdict):
+def test_a_find_the_gate_didn_t_judge_gets_nothing():
     names = Named(TREE)
-    out = site_life.SiteLife(names).add(find(verdict, [p(0, "unsure")]), [VEC])
+    out = site_life.SiteLife(names).add(find(None, [p(0, "unsure")]), [VEC])
     assert "other_life" not in out and "ecology" not in out["per_photo"][0] and not names.asked
+
+
+# Unsure finds (Steve, 2026-12-20): the general names too, unless they read a fungus.
+MUSHROOM_OUT = {"summary": "Likely genus Amanita.",
+                "answer": {"rank": "genus", "name": "Amanita", "common_name": None,
+                           "inat_taxon_id": 47347, "kind": "fungus"},
+                "likely_genus": {"name": "Amanita", "common_name": None, "inat_taxon_id": 47347,
+                                 "sure": True},
+                "suggestions": [{"name": "Amanita muscaria", "common_name": None,
+                                 "inat_taxon_id": 48715, "kind": "fungus", "recorded_there": None}]}
+NOTHING_OUT = {"summary": "", "answer": None, "likely_genus": None, "suggestions": []}
+
+
+def test_a_find_the_gate_is_unsure_of_gets_the_general_names_when_they_read_no_fungus():
+    names = Named(TREE)
+    out = site_life.SiteLife(names).add(find("unsure", [p(0, "unsure"), p(1, "unsure")]),
+                                        [VEC, VEC])
+    assert out["other_life"]["likely_genus"]["name"] == "Quercus"
+    assert names.asked == [(2, None)], "one answer from both photos together"
+
+
+@pytest.mark.parametrize("reading", [MUSHROOM_OUT, NOTHING_OUT], ids=["a fungus", "nothing"])
+def test_an_unsure_find_the_general_names_read_as_a_fungus_or_not_at_all_gets_nothing(reading):
+    out = site_life.SiteLife(Named(reading)).add(find("unsure", [p(0, "unsure")]), [VEC])
+    assert "other_life" not in out
+
+
+def test_a_not_a_fungus_find_keeps_the_general_names_even_when_they_read_a_fungus():
+    out = site_life.SiteLife(Named(MUSHROOM_OUT)).add(find("not_fungus", [p(0, "not_fungus")]),
+                                                      [VEC])
+    assert out["other_life"]["likely_genus"]["name"] == "Amanita"
+
+
+def test_what_the_general_names_read_comes_from_the_answer_then_the_genus_then_the_first_name():
+    plant = {"name": "Quercus alba", "kind": "plant"}
+    moss = {"name": "Sphagnum palustre", "kind": "moss_or_liverwort"}
+    assert site_life.life_kind({"answer": {"kind": "insect"}, "suggestions": [plant]}) == "insect"
+    assert site_life.life_kind({"answer": None, "likely_genus": {"name": "Sphagnum"},
+                                "suggestions": [plant, moss]}) == "moss_or_liverwort"
+    assert site_life.life_kind({"answer": None, "likely_genus": {"name": "Acer"},
+                                "suggestions": [plant]}) is None
+    assert site_life.life_kind({"answer": None, "likely_genus": None,
+                                "suggestions": [moss, plant]}) == "moss_or_liverwort"
+    assert site_life.life_kind(NOTHING_OUT) is None
 
 
 def test_a_fungus_find_gets_ecology_notes_only_on_its_left_out_and_habitat_photos():
@@ -357,6 +406,19 @@ def test_a_photo_with_no_fungus_is_answered_with_the_general_names(conn, tmp_pat
     text = json.dumps(life_out).lower()
     assert not any(w in text for w in ("confidence", "chance", "score", "percent", "probab"))
     assert apiv1.PUBLIC_MODEL_NAME.lower() not in text
+
+
+def test_a_photo_the_gate_is_unsure_of_is_answered_with_the_general_names(conn, tmp_path,
+                                                                          monkeypatch):
+    r = upload(make(conn, tmp_path, monkeypatch), UNSURE_BEETLE)
+    assert r["gate"]["verdict"] == "unsure"
+    assert r["other_life"]["answer"]["name"] == "Taxon 11"
+
+
+def test_an_unsure_photo_the_general_names_read_as_a_fungus_gets_none(conn, tmp_path,
+                                                                      monkeypatch):
+    r = upload(make(conn, tmp_path, monkeypatch), UNSURE_MUSHROOM)
+    assert r["gate"]["verdict"] == "unsure" and "other_life" not in r
 
 
 def test_a_slime_mould_is_answered_with_them_too(conn, tmp_path, monkeypatch):

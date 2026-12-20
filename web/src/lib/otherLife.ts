@@ -41,11 +41,20 @@ export function called(n: Pick<LifeName, "name" | "common_name">): string {
   return n.common_name ? `${n.name} (${n.common_name})` : n.name;
 }
 
-/** The general answer, shown only where the gate found no fungus or a slime mould. */
+/** The general answer, shown where the gate found no fungus, a slime mould, or wasn't sure
+ *  (the server leaves it out of an unsure find it reads as a fungus; Steve, 2026-12-20). */
 export function otherLifeShown(r: Pick<IdentifyResult, "gate" | "other_life">): OtherLife | null {
   const g = r.gate;
   if (!r.other_life || !g) return null;
-  return g.verdict === "not_fungus" || g.looks_like === "slime" ? r.other_life : null;
+  return g.verdict === "not_fungus" || g.verdict === "unsure" || g.looks_like === "slime"
+    ? r.other_life : null;
+}
+
+/** The general answer iNaturalist's suggestions are compared with: not on an unsure find, where
+ *  MycoMap's look-alikes stay the answer they are compared with. */
+export function otherLifeForInat(r: Pick<IdentifyResult, "gate" | "other_life">): OtherLife | null {
+  const life = otherLifeShown(r);
+  return life && r.gate?.verdict === "unsure" && r.gate.looks_like !== "slime" ? null : life;
 }
 
 /** The species line: only when the general model is sure of the species. */

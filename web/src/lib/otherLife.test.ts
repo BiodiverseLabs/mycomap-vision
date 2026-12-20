@@ -5,7 +5,7 @@ import type { FindGate, OtherLife, PhotoResult } from "./api";
 import { gateBanner, WHAT_NEXT, whatNext } from "./gate";
 import {
   called, ecologyLine, ecologyPhotos, ecologyShort, kindLabel, LIFE_FOOTNOTE, LIFE_NEXT, LIFE_TITLE, lifeHint, lifeInat,
-  lifeInatLine, lifeOthers, lifeSpecies, lifeSureAbove, otherLifeShown, recordsNote,
+  lifeInatLine, lifeOthers, lifeSpecies, lifeSureAbove, otherLifeForInat, otherLifeShown, recordsNote,
 } from "./otherLife";
 
 const s = (name: string, kind = "plant", common: string | null = null, there: boolean | null = true) =>
@@ -45,7 +45,7 @@ test("the general answer shows only where no photo shows a fungus, or a slime mo
   assert.equal(otherLifeShown({ gate: gate("not_fungus"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeShown({ gate: gate("unsure", "slime"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeShown({ gate: gate("fungus"), other_life: BINDWEED }), null);
-  assert.equal(otherLifeShown({ gate: gate("unsure"), other_life: BINDWEED }), null);
+  assert.equal(otherLifeShown({ gate: gate("unsure"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeShown({ gate: gate("not_fungus"), other_life: null }), null);
   assert.equal(otherLifeShown({ gate: null, other_life: BINDWEED }), null);
 });
@@ -116,6 +116,13 @@ test("iNaturalist with no name isn't sure; nothing is said before it answers", (
   assert.equal(lifeInat(null, BINDWEED), null);
 });
 
+test("iNaturalist is compared with the general names except on an unsure find", () => {
+  assert.equal(otherLifeForInat({ gate: gate("not_fungus"), other_life: BINDWEED }), BINDWEED);
+  assert.equal(otherLifeForInat({ gate: gate("unsure", "slime"), other_life: BINDWEED }), BINDWEED);
+  assert.equal(otherLifeForInat({ gate: gate("unsure"), other_life: BINDWEED }), null);
+  assert.equal(otherLifeForInat({ gate: gate("fungus"), other_life: BINDWEED }), null);
+});
+
 // --- the notice and next steps -----------------------------------------------------------------
 
 test("with general names below it, the notice leads into them", () => {
@@ -126,12 +133,18 @@ test("with general names below it, the notice leads into them", () => {
   assert.match(led.body, /gives no fungus name/);
   const slime = gateBanner({ gate: gate("unsure", "slime"), other_life: BINDWEED })!;
   assert.match(slime.body, /then MycoMap's closest DNA-verified look-alikes/);
+  const unsure = gateBanner({ gate: gate("unsure"), other_life: BINDWEED })!;
+  assert.equal(unsure.verdict, "unsure");
+  assert.match(unsure.body, /general model of living things makes of these photos, then MycoMap's closest/);
+  assert.match(gateBanner({ gate: gate("unsure") })!.body, /^No chance is stated/);
 });
 
 test("next steps under general names: compare on iNaturalist, or start over", () => {
   assert.equal(whatNext([{ gate: gate("not_fungus"), other_life: BINDWEED }]), LIFE_NEXT);
   assert.equal(whatNext([{ gate: gate("not_fungus") }]), WHAT_NEXT.not_fungus);
   assert.equal(whatNext([{ gate: gate("fungus"), other_life: BINDWEED }]), WHAT_NEXT.fungus);
+  // Unsure keeps its own steps: check it's a fungus first.
+  assert.equal(whatNext([{ gate: gate("unsure"), other_life: BINDWEED }]), WHAT_NEXT.unsure);
 });
 
 // --- Ecology notes ---------------------------------------------------------------------------
