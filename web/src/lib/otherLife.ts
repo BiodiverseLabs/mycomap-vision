@@ -57,6 +57,15 @@ export function otherLifeForInat(r: Pick<IdentifyResult, "gate" | "other_life">)
   return life && r.gate?.verdict === "unsure" && r.gate.looks_like !== "slime" ? null : life;
 }
 
+/** Whether the find's context panel (which number record the top fungus would be, the runner-up,
+ *  the collection recommendation) shows: not on an unsure find the general names call something
+ *  other than a fungus, where every line of it is about a fungus the photos don't show
+ *  (Steve, 2026-12-21). */
+export function findContextShown(r: Pick<IdentifyResult, "gate" | "other_life">): boolean {
+  const life = otherLifeShown(r);
+  return !(life && r.gate?.verdict === "unsure" && lifeKind(life) !== "fungus");
+}
+
 /** The species line: only when the general model is sure of the species. */
 export function lifeSpecies(life: OtherLife): LifeName | null {
   return life.answer?.rank === "species" ? life.answer : null;
