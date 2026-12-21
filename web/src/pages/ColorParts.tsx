@@ -3,14 +3,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { ApiError, colorPartsApi, type PartsMask, type PartsPhoto, type PartsQueue, type PartsSaved,
          type PartsState } from "@/lib/api";
-import { addClick, addStroke, CHIPS, checkRowText, DRAG_MIN_PX, fillLine, fillPct, fmt, guessLine,
-         guessPixels, hexRgb, photoPoint, saveMessage, stepFill, strokePoints, undo, type Clicks,
-         type Point } from "@/lib/colorParts";
+import { addClick, addStroke, CHIPS, checkRowText, DRAG_MIN_PX, fillLine, fillPct, fmt, groupLabels, groupNote,
+         groupOf, guessLine, guessPixels, hexRgb, photoPoint, saveMessage, stepFill, strokePoints, switchGroup, undo,
+         type Clicks, type Point } from "@/lib/colorParts";
 
 // Color the parts (Steve, 2026-12-19; docs/color-the-parts.md): the third Human Feedback tab,
 // staff only for now. Laid out as the design mockup: the round bar, the photo with Vision's guess
 // faintly under it and the tools above it, Skip / guess is right / Done under it, and the part
-// buttons, the person's progress and the photo groups on the right.
+// buttons, the person's progress and the photo sets on the right. The part buttons follow the
+// photo's group (Steve's "Mushroom parts by group" draft): its record's genus picks it, and the
+// person can switch it.
 
 const CARD = "rounded-xl border border-[#e0d4c5] bg-white dark:border-border dark:bg-card";
 const INK = "text-[#4a3728] dark:text-foreground";
@@ -50,7 +52,7 @@ function errorText(e: unknown): string {
 }
 
 export function ColorParts() {
-  const [set] = useState("gilled");
+  const [set, setSet] = useState("gilled");
   const state = useQuery({ queryKey: ["color-parts", "state", set], queryFn: () => colorPartsApi.state(set) });
   const [queue, setQueue] = useState<PartsQueue | null>(null);
   // Your own observations come first (Steve), when you have any in the set.
@@ -59,16 +61,24 @@ export function ColorParts() {
   if (state.error || !state.data) {
     return <p className={BODY} data-testid="parts-error">{errorText(state.error)}</p>;
   }
-  return <Workbench state={state.data} queue={q} onQueue={setQueue} />;
+  return <Workbench state={state.data} queue={q} onQueue={setQueue} onSet={(s) => { setQueue(null); setSet(s); }} />;
 }
 
-function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQueue; onQueue: (q: PartsQueue) => void }) {
+function Workbench({ state, queue, onQueue, onSet }: {
+  state: PartsState; queue: PartsQueue; onQueue: (q: PartsQueue) => void; onSet: (set: string) => void;
+}) {
   const qc = useQueryClient();
-  const colors = useMemo(() => Object.fromEntries([...state.parts, ...state.other_parts].map((p) => [p.code, p.color])), [state]);
-  const labels = useMemo(() => Object.fromEntries([...state.parts, ...state.other_parts].map((p) => [p.code, p.label])), [state]);
+  const colors = useMemo(() => Object.fromEntries(state.parts.map((p) => [p.code, p.color])), [state]);
   const [photo, setPhoto] = useState<PartsPhoto | null>(null);
   const [empty, setEmpty] = useState<string | null>(null);
-  const [part, setPart] = useState(state.parts[0]?.code ?? "cap");
+  // The photo's group: its buttons, and each part's name as the group says it.
+  const [groupCode, setGroupCode] = useState("general");
+  const group = groupOf(state.groups, groupCode);
+  const labels = useMemo(() => groupLabels(state.parts, group), [state, group]);
+  const [part, setPart] = useState(group.buttons[0]?.code ?? "cap");
+  const button = group.buttons.find((b) => b.code === part);
+  const groups = useRef(state.groups);
+  groups.current = state.groups;
   const [clicks, setClicks] = useState<Clicks>({});
   const [history, setHistory] = useState<string[]>([]);
   const [masks, setMasks] = useState<Record<string, HTMLCanvasElement>>({});
@@ -100,6 +110,9 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
       setEmpty(got.photo ? null : got.reason ?? "Nothing left to color here.");
       if (got.photo) {
         const p = got.photo;
+        const g = groupOf(groups.current, p.group);
+        setGroupCode(g.code);
+        setPart(g.buttons[0]?.code ?? "fungus");
         const im = new Image();
         im.onload = () => setImg(im);
         im.src = p.image;
@@ -117,6 +130,28 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
       setBusy(false);
     }
   }, [state.set, queue]);
+
+  /** The photo shows another group: its buttons, and Vision's guess read within it. */
+  const onGroup = async (code: string) => {
+    if (!photo || code === group.code) return;
+    const to = groupOf(state.groups, code);
+    const s = switchGroup(clicks, history, to);
+    setClicks(s.clicks); setHistory(s.history);
+    setMasks((m) => Object.fromEntries(Object.entries(m).filter(([p]) => !s.dropped.includes(p))));
+    setLadder((l) => (l && s.dropped.includes(l.part) ? null : l));
+    setGroupCode(to.code);
+    setPart(to.buttons[0]?.code ?? "fungus");
+    say(s.dropped.length
+      ? `${to.label} buttons. Your ${s.dropped.map((p) => labels[p] ?? p).join(", ")} colors were taken off: ${to.label} have no such button.`
+      : `${to.label} buttons.`, s.dropped.length ? "warn" : "info");
+    const key = photo.photo_key;
+    try {
+      const got = await colorPartsApi.guess(key, to.code);
+      setPhoto((p) => (p && p.photo_key === key ? { ...p, guess: got.guess } : p));
+    } catch (e) {
+      say(errorText(e), "warn");
+    }
+  };
 
   useEffect(() => { void load(); }, [load]);
 
@@ -281,7 +316,7 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
     }
     setBusy(true);
     try {
-      const s = await colorPartsApi.save({ photo_key: photo.photo_key, clicks, accepted });
+      const s = await colorPartsApi.save({ photo_key: photo.photo_key, clicks, accepted, group: group.code });
       say(saveMessage(s), "good");
       void qc.invalidateQueries({ queryKey: ["color-parts", "state"] });
       if (s.check) {
@@ -439,24 +474,43 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
           <section aria-label="Parts" className={`${CARD} p-4`}>
             <h2 className={`mb-1 font-display text-base font-bold ${INK}`}>1. Pick a part · 2. Click it in the photo</h2>
             <p className={`mb-3 text-[13px] ${MUTED}`}>One click is usually enough: the mask follows the part's edge. A thin or see-through stem: drag along it. Not sure what it is? Use "Not sure".</p>
+            <label className={`mb-1 flex flex-wrap items-center gap-2 text-sm font-semibold ${INK}`}>
+              Buttons for
+              <select value={group.code} onChange={(e) => { void onGroup(e.target.value); }} disabled={!photo || busy || !!saved}
+                      data-testid="parts-group"
+                      className="min-h-[36px] flex-1 rounded-lg border border-[#d6c8b7] bg-white px-2 text-sm font-normal dark:border-border dark:bg-background">
+                {state.groups.map((g) => <option key={g.code} value={g.code}>{g.label}</option>)}
+              </select>
+            </label>
+            {photo && (
+              <p className={`mb-3 text-[12.5px] leading-snug ${MUTED}`} data-testid="parts-group-note">
+                {groupNote(photo.genus, photo.group, group, state.groups)}
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
-              {state.parts.map((p) => (
+              {group.buttons.map((p) => (
                 <button key={p.code} type="button" aria-pressed={part === p.code} onClick={() => setPart(p.code)}
-                        data-testid={`parts-button-${p.code}`}
+                        data-testid={`parts-button-${p.code}`} title={p.what}
                         className={`flex min-h-[44px] items-center gap-2 rounded-lg border-2 px-2.5 py-2 text-left text-sm ${INK} ${
                           part === p.code ? "border-[#4a3728] bg-[#f6f1eb] font-bold dark:border-foreground dark:bg-muted" : "border-[#e7ddd1] bg-white dark:border-border dark:bg-background"}`}>
                   <span className="h-3.5 w-3.5 flex-none rounded" style={{ background: p.color }} />{p.label}
                 </button>
               ))}
             </div>
+            {button && (
+              <p className={`mt-2 text-[13px] leading-snug ${BODY}`} data-testid="parts-what">
+                <strong>{button.label}:</strong> {button.what.charAt(0).toLowerCase() + button.what.slice(1)}.
+              </p>
+            )}
             <details className={`mt-3 text-[13px] ${BODY}`}>
               <summary className="cursor-pointer font-semibold">How to color</summary>
+              <ul className="mt-2 space-y-1 leading-snug">
+                {group.buttons.map((b) => <li key={b.code}><strong>{b.label}:</strong> {b.what}.</li>)}
+              </ul>
               <p className="mt-2 leading-snug">
-                Cap: the top surface. Gills, pores or other spore surface: the underside. Ring: the skirt on the stem.
-                Base: the bulb, cup or volva at the bottom. Leave the ground and hands uncolored. If a mask takes too
-                much or too little, press &minus; or + to shrink or grow it. A thin or see-through stem: drag along it
-                from the cap down, and each point along your drag is colored. Shift-click (or Cut out) cuts a piece
-                out of the part you're on.
+                Leave the ground and hands uncolored. If a mask takes too much or too little, press &minus; or + to
+                shrink or grow it. A thin or see-through stem: drag along it from the cap down, and each point along
+                your drag is colored. Shift-click (or Cut out) cuts a piece out of the part you're on.
               </p>
             </details>
           </section>
@@ -475,11 +529,16 @@ function Workbench({ state, queue, onQueue }: { state: PartsState; queue: PartsQ
           </section>
 
           <section aria-label="Groups" className={`${CARD} p-4`}>
-            <h2 className={`mb-2.5 font-display text-base font-bold ${INK}`}>Groups to color</h2>
+            <h2 className={`mb-2.5 font-display text-base font-bold ${INK}`}>Photo sets</h2>
             <ul className="flex flex-col gap-2 text-sm">
               {state.sets.map((s) => (
                 <li key={s.code} className="flex justify-between gap-3">
-                  <span className={INK}>{s.code === state.set ? <><strong>{s.label}</strong> · this round</> : s.label}</span>
+                  <span className={INK}>
+                    {s.code === state.set ? <><strong>{s.label}</strong> · coloring now</>
+                      : s.open ? <button type="button" className="text-left text-myco-green hover:underline" onClick={() => onSet(s.code)}
+                                         data-testid={`parts-set-${s.code}`}>{s.label}</button>
+                      : s.label}
+                  </span>
                   <span className={MUTED}>{s.open ? `${s.photos.toLocaleString("en-US")} photos` : `${s.check_photos} check photos ready · opens later`}</span>
                 </li>
               ))}

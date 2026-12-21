@@ -310,3 +310,118 @@ def test_answers_come_from_the_done_gold_marks_of_every_set(tmp_path):
                      note=lambda s: None)
     got = cp.read_answers(tmp_path / "out")
     assert set(got["gilled"]) == {"inat:1"} and got["boletes"]["inat:3"]["accepted"] is True
+
+
+# --- part buttons by group (Steve's draft, 2026-12-18) -------------------------------------------
+
+def test_part_codes_never_change_and_the_four_new_parts_take_13_to_16():
+    old = {"background": 0, "cap": 1, "gills": 2, "stem": 3, "ring": 4, "base": 5, "section": 6,
+           "fungus": 7, "pores": 8, "hymenium": 9, "other_hymenium": 10, "peridium": 11,
+           "gleba": 12}
+    assert {k: v for k, v in cp.CODES.items() if v <= 12} == old
+    assert {k: v for k, v in cp.CODES.items() if v > 12} == {
+        "ostiole": 13, "subgleba": 14, "endoperidium": 15, "peridioles": 16}
+    # The draft's part tree: Pore at the top and Spore sac under Outer skin, Sterile base under
+    # Stem, Eggs under Spore mass (so they count as spore-bearing surface too).
+    assert cp.ancestors("ostiole") == ["ostiole", "peridium", "fungus"]
+    assert cp.ancestors("endoperidium") == ["endoperidium", "peridium", "fungus"]
+    assert cp.ancestors("subgleba") == ["subgleba", "stem", "fungus"]
+    assert cp.ancestors("peridioles") == ["peridioles", "gleba", "hymenium", "fungus"]
+    assert set(cp.PARENT) == set(cp.CODES) and set(cp.LABELS) == set(cp.CODES) - {"background"}
+
+
+def test_every_group_s_buttons_store_a_known_part_once_and_end_with_not_sure():
+    assert len(cp.GROUPS) == 16 and cp.GROUPS[-1].code == cp.GENERAL
+    for g in cp.GROUPS:
+        assert g.buttons[-1] == cp.NOT_SURE, g.code
+        assert len(set(g.parts)) == len(g.parts), g.code       # one button per stored part
+        assert all(p in cp.KNOWN_PARTS for p in g.parts), g.code
+        assert len({b.label for b in g.buttons}) == len(g.buttons), g.code
+    used = {p for g in cp.GROUPS for p in g.parts}
+    assert {"ostiole", "subgleba", "endoperidium", "peridioles"} <= used
+    genera = [x for g in cp.GROUPS for x in g.genera]
+    assert len(genera) == len(set(genera))                      # no genus in two groups
+
+
+def test_a_record_s_genus_picks_its_group_and_any_other_name_gets_general():
+    assert cp.group_for_name("Amanita muscaria") == "gilled"
+    assert cp.group_for_name("hygrophoropsis aurantiaca") == "gilled"   # false chanterelle: gills
+    assert cp.group_for_name("Phylloporus rhodoxanthus") == "gilled"    # a bolete with gills
+    assert cp.group_for_name("Calocera viscosa") == "corals"            # a jelly shaped as a coral
+    assert cp.group_for_name("Lycoperdon perlatum") == "puffballs"
+    assert cp.group_for_name("Geastrum saccatum") == "earthstars"
+    assert cp.group_for_name("Crucibulum parvulum") == "birds_nests"
+    for other in ("Agaricales", "Sparassis americana", "", None, "  "):
+        assert cp.group_for_name(other) == "general", other
+
+
+def test_the_photo_sets_common_genera_have_a_group():
+    # The most common genera of the four sets (kept.tsv, 2026-12-20); Irpex (a toothed crust)
+    # waits on Steve's open question, so it stays General.
+    common = {"gilled": "Mycena Gymnopus Collybia Laccaria Amanita",
+              "boletes": "Baorangia Leccinum Boletus Suillus Tylopilus",
+              "polypores": "Trametes Daedaleopsis Ganoderma Trichaptum Fomitopsis Bjerkandera "
+                           "Trametopsis",
+              "crusts": "Stereum Merulius", "corals": "Clavulina Ramaria",
+              "chanterelles": "Cantharellus", "puffballs": "Lycoperdon Apioperdon",
+              "morels": "Helvella Morchella", "birds_nests": "Crucibulum",
+              "jelly": "Auricularia Exidia Tremella", "cups": "Paragalactinia",
+              "earthballs": "Scleroderma"}
+    for group, names in common.items():
+        for genus in names.split():
+            assert cp.group_for_name(genus + " sp.") == group, genus
+    assert cp.group_for_name("Lentinellus ursinus") == "gilled"
+    assert cp.group_for_name("Irpex lacteus") == "general"
+
+
+def test_vision_s_guess_only_names_parts_the_photo_s_group_has():
+    g = cp.GROUP_BY_CODE
+    assert cp.fit_to_group("gills", g["morels"]) == "hymenium"        # morel pits: spore surface
+    assert cp.fit_to_group("cap", g["puffballs"]) == "fungus"         # puffball skin isn't a cap
+    assert cp.fit_to_group("pores", g["earthballs"]) == "hymenium"
+    assert cp.fit_to_group("cap", g["cups"]) == "cap"                 # a cup's Outer surface
+    assert cp.fit_to_group("background", g["puffballs"]) == "background"
+    for part in cp.CODES:
+        assert cp.fit_to_group(part, g["general"]) in ("background", part, "fungus",
+                                                       *cp.ancestors(part))
+    labels = np.array([cp.CODES["cap"], cp.CODES["gills"], 0, cp.CODES["stem"]], np.int8)
+    fitted = cp.fitted_labels(labels, g["morels"])
+    assert fitted.tolist() == [1, cp.CODES["hymenium"], 0, 3] and fitted.dtype == np.int8
+    assert cp.fitted_labels(labels, None).tolist() == labels.tolist()
+    masks = cp.guess_parts(labels, (2, 2), 4, 4, g["puffballs"])
+    # Cap has no place on a puffball; gills read as its spore surface (Spore mass's parent).
+    assert set(masks) == {"fungus", "hymenium", "stem"}
+
+
+def test_a_check_result_names_parts_by_the_group_s_buttons_and_tips_fit_the_group():
+    e = {"cap": square(10, 10, 4)}
+    u = {"stem": square(10, 10, 4)}
+    cups = cp.GROUP_BY_CODE["cups"]
+    row = cp.grade(u, e, cups)["rows"][0]
+    assert row["label"] == "Outer surface" and row["instead_label"] == "Stem"
+    assert row["tip"] == "The outside of the cup."                    # not "stop where the gills begin"
+    row = cp.grade(u, e, cp.GROUP_BY_CODE["gilled"])["rows"][0]
+    assert row["label"] == "Cap" and row["tip"] == cp.TIPS["cap"]
+    assert cp.grade(u, e)["rows"][0]["label"] == "Cap"                 # no group: plain names
+
+
+def test_a_saved_coloring_keeps_the_group_it_was_colored_with():
+    clicks = {"peridium": [cp.parse_click([0.5, 0.5, 1, None, 0])]}
+    assert cp.marks_entry("inat:1", clicks, False, group="puffballs")["group"] == "puffballs"
+    assert "group" not in cp.marks_entry("inat:1", clicks, False)
+    with pytest.raises(cp.BadClicks, match="Puffballs have no Cap button"):
+        cp.check_group_parts(cp.GROUP_BY_CODE["puffballs"], {"cap": []})
+    cp.check_group_parts(cp.GROUP_BY_CODE["puffballs"], {"peridium": [], "fungus": []})
+
+
+def test_vision_s_guess_says_fungus_plainly_and_misses_no_part_whose_parent_it_found():
+    k = cp.CODES
+    labels = np.array([k["fungus"], k["gills"], 0, 0], np.int8)    # gills: a jelly's spore surface
+    pool = cp.Pool("cups", [cp.PoolPhoto("inat:1", "1", "Auricularia angiospermarum", 1, (2, 2),
+                                         labels, np.full(4, 0.6, np.float16), 0.6, False)], {})
+    g = pool.guess("inat:1")
+    assert g["group"] == "jelly"
+    assert {f["part"]: f["label"] for f in g["found"]} == {
+        "fungus": "Fungus (part unsure)", "hymenium": "Spore surface (which kind unsure)"}
+    # Spore surface found: the spore-bearing face (under it) is not "missing"; the others are.
+    assert g["not_found"] == ["cap", "base"]

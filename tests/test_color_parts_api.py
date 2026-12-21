@@ -58,13 +58,14 @@ class FakeMasker:
         return [sq(1)], [0.9]
 
 
-def write_pool(folder):
+def write_pool(folder, names=None):
     keys = PLAIN + GOLD
+    names = names or {}
     labels = np.zeros((len(keys), 16), np.int8)
     labels[:, :8] = cp.CODES["cap"]                         # the top half: cap
     np.savez(folder / "pool-gilled.npz", photo_key=np.array(keys),
              record_key=np.array([str(100 + i) for i in range(len(keys))]),
-             label=np.array(["A x"] * len(keys)),
+             label=np.array([names.get(k, "A x") for k in keys]),
              photo_id=np.array([int(k[5:]) for k in keys], np.int64),
              grid=np.array([[4, 4]] * len(keys), np.int16), labels=labels,
              conf=np.full((len(keys), 16), 0.8, np.float16),
@@ -75,7 +76,7 @@ def write_pool(folder):
         k: {"clicks": EXPERT, "views": [], "note": ""} for k in GOLD}}}))
 
 
-def make_site(conn, tmp_path, enabled=True, masker=None, linked=None):
+def make_site(conn, tmp_path, enabled=True, masker=None, linked=None, names=None):
     store = seed_two_species(conn, tmp_path)
     root = tmp_path / "emb"
     embed_photos(conn, store, Const("m1"), photos_to_embed(conn, "m1", "large", store.location,
@@ -83,7 +84,7 @@ def make_site(conn, tmp_path, enabled=True, masker=None, linked=None):
     conn.commit()
     folder = tmp_path / "color-parts"
     folder.mkdir()
-    write_pool(folder)
+    write_pool(folder, names)
     masker = masker or FakeMasker()
     settings = cpa.Settings(enabled, folder, tmp_path / "state" / "color-parts.sqlite",
                             masker=masker)
@@ -108,7 +109,8 @@ ROUTES = [("get", "/api/color-parts/state", None),
           ("post", "/api/color-parts/warm", {"photo_key": "inat:1000"}),
           ("post", "/api/color-parts/mask", {"photo_key": "inat:1000", "clicks": [[0.5, 0.5]]}),
           ("post", "/api/color-parts/save", {"photo_key": "inat:1000", "accepted": True}),
-          ("post", "/api/color-parts/skip", {"photo_key": "inat:1000"})]
+          ("post", "/api/color-parts/skip", {"photo_key": "inat:1000"}),
+          ("get", "/api/color-parts/guess?photo_key=inat:1000&group=gilled", None)]
 
 
 def call(c, method, path, body):
@@ -147,9 +149,9 @@ def test_the_state_lists_the_sets_parts_and_queues(site):
     as_user(c, "admin-1")
     s = c.get("/api/color-parts/state").json()
     assert s["set"] == "gilled"
-    assert [p["code"] for p in s["parts"]] == list(cp.BUTTON_CODES)
+    assert [p["code"] for p in s["parts"]] == [c for c, _, _ in cp.PARTS]
     assert {x["code"]: x["open"] for x in s["sets"]} == {"gilled": True, "boletes": False,
-                                                       "crusts": False}
+                                                       "crusts": False, "cups": False}
     assert s["queues"] == {"mine": 0, "unsure": 4}          # check photos are not a queue
     assert s["me"]["photos"] == 0 and s["me"]["check"]["weight"] is None
     assert s["sam"]["device"] == "cpu"
@@ -296,3 +298,98 @@ def test_your_own_observations_are_those_of_your_linked_accounts(conn, tmp_path)
     as_user(c, "leader-1")
     got = c.get("/api/color-parts/next", params={"queue": "mine"}).json()
     assert got["photo"] is None and "own observations" in got["reason"]
+
+
+# --- part buttons by group (Steve's draft, 2026-12-18) -------------------------------------------
+
+PUFFBALL = {"inat:1001": "Lycoperdon perlatum"}
+
+
+def test_the_state_gives_every_group_s_buttons_each_a_part_with_a_colour(site):
+    c, _, _ = site
+    as_user(c, "admin-1")
+    s = c.get("/api/color-parts/state").json()
+    groups = {g["code"]: g for g in s["groups"]}
+    assert list(groups) == [g.code for g in cp.GROUPS]
+    assert len(groups) == 16 and "general" in groups
+    colours = {p["code"]: p["color"] for p in s["parts"]}
+    for g in s["groups"]:
+        assert g["buttons"][-1]["label"] == "Not sure", g["code"]
+        for b in g["buttons"]:
+            assert b["code"] in colours and b["color"] == colours[b["code"]] and b["what"]
+    cup = {b["label"]: b["code"] for b in groups["cups"]["buttons"]}
+    assert cup == {"Inner surface": "other_hymenium", "Outer surface": "cap", "Stem": "stem",
+                   "Not sure": "fungus"}
+    assert [b["label"] for b in groups["puffballs"]["buttons"]] == [
+        "Outer skin", "Pore at the top", "Spore mass", "Sterile base", "Not sure"]
+
+
+def test_a_photo_gets_its_genus_s_group_and_vision_s_guess_read_within_it(conn, tmp_path):
+    c, _, _ = make_site(conn, tmp_path, names=PUFFBALL)
+    as_user(c, "admin-1")
+    p = c.get("/api/color-parts/next").json()["photo"]
+    assert p["photo_key"] == "inat:1001"
+    assert p["group"] == "puffballs" and p["genus"] == "Lycoperdon"
+    g = p["guess"]
+    # Vision's guess said cap; a puffball has no cap, so it reads as fungus, part unsure.
+    assert g["group"] == "puffballs" and g["labels"][:8] == [cp.CODES["fungus"]] * 8
+    assert [f["part"] for f in g["found"]] == ["fungus"]
+    assert g["not_found"] == ["peridium", "ostiole", "gleba", "subgleba"]
+    # A genus not on the list gets General's buttons, and the guess as it was.
+    s = c.post("/api/color-parts/skip", json={"photo_key": "inat:1001"})
+    assert s.json()["skipped"] is True
+    p = c.get("/api/color-parts/next").json()["photo"]
+    assert p["group"] == "general" and p["guess"]["labels"][:8] == [cp.CODES["cap"]] * 8
+
+
+def test_switching_a_photo_s_group_reads_vision_s_guess_again(conn, tmp_path):
+    c, _, _ = make_site(conn, tmp_path, names=PUFFBALL)
+    as_user(c, "admin-1")
+    r = c.get("/api/color-parts/guess", params={"photo_key": "inat:1001", "group": "gilled"})
+    g = r.json()["guess"]
+    assert g["group"] == "gilled" and g["labels"][:8] == [cp.CODES["cap"]] * 8
+    assert g["found"][0] == {**g["found"][0], "part": "cap", "label": "Cap"}
+    r = c.get("/api/color-parts/guess", params={"photo_key": "inat:1001", "group": "cups"})
+    assert r.json()["guess"]["found"][0]["label"] == "Outer surface"   # a cup's word for cap
+    r = c.get("/api/color-parts/guess", params={"photo_key": "inat:1001", "group": "nope"})
+    assert r.status_code == 400 and "no part group" in r.json()["detail"]
+    r = c.get("/api/color-parts/guess", params={"photo_key": "inat:9999", "group": "gilled"})
+    assert r.status_code == 404
+
+
+def test_save_takes_only_the_group_s_buttons_and_keeps_the_group(conn, tmp_path):
+    c, _, settings = make_site(conn, tmp_path, names=PUFFBALL)
+    as_user(c, "admin-1")
+    cap = {"cap": [[0.5, 0.25, 1, 1, 0]]}
+    # The photo's own group (a puffball): it has no Cap button.
+    r = c.post("/api/color-parts/save", json={"photo_key": "inat:1001", "clicks": cap})
+    assert r.status_code == 400 and r.json()["detail"] == "Puffballs have no Cap button"
+    r = c.post("/api/color-parts/save", json={"photo_key": "inat:1001", "clicks": cap,
+                                              "group": "nope"})
+    assert r.status_code == 400 and "no part group" in r.json()["detail"]
+    store = cp.Store(settings.store_path)
+    assert store.export() == {}
+    r = c.post("/api/color-parts/save", json={
+        "photo_key": "inat:1001",
+        "clicks": {"peridium": [[0.5, 0.25, 1, 1, 0]], "ostiole": [[0.5, 0.75, 1, 0, 0]]}})
+    assert r.status_code == 200 and r.json()["missed_labels"] == ["Outer skin", "Pore at the top"]
+    entry = store.export()["admin-1"]["inat:1001"]
+    assert entry["group"] == "puffballs" and set(entry["clicks"]) == {"peridium", "ostiole"}
+    # Switched to another group on the page: its buttons, and the group saved with it.
+    r = c.post("/api/color-parts/save", json={"photo_key": "inat:1000", "clicks": cap,
+                                              "group": "cups"})
+    assert r.status_code == 200
+    assert store.export()["admin-1"]["inat:1000"]["group"] == "cups"
+
+
+def test_a_check_photo_s_result_names_parts_by_the_group_s_buttons(conn, tmp_path, monkeypatch):
+    c, _, _ = make_site(conn, tmp_path, names={"inat:1004": "Peziza varia"})
+    monkeypatch.setattr(cp, "CHECK_EVERY", 1)
+    as_user(c, "admin-1")
+    p = c.get("/api/color-parts/next").json()["photo"]
+    assert p["photo_key"] == "inat:1004" and p["group"] == "cups"
+    r = c.post("/api/color-parts/save", json={
+        "photo_key": "inat:1004", "clicks": {"stem": [[0.5, 0.5, 1, 1, 0]]}}).json()
+    row = r["check"]["rows"][0]
+    assert row["part"] == "cap" and row["label"] == "Outer surface" and row["result"] == "missed"
+    assert row["instead_label"] == "Stem" and row["tip"] == "The outside of the cup."

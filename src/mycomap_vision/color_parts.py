@@ -32,17 +32,24 @@ import numpy as np
 # --- parts -----------------------------------------------------------------------------------
 
 # The part taxonomy's codes (research repo experiments/sae/part_taxonomy.py; parts_segment.NAMES).
+# Codes never change; a new part takes the next free code. 13-16 are the four new parts of
+# Steve's "Mushroom parts by group" draft (2026-12-18), with the parents its part tree gives.
 CODES = {"background": 0, "cap": 1, "gills": 2, "stem": 3, "ring": 4, "base": 5, "section": 6,
-         "fungus": 7, "pores": 8, "hymenium": 9, "other_hymenium": 10, "peridium": 11, "gleba": 12}
+         "fungus": 7, "pores": 8, "hymenium": 9, "other_hymenium": 10, "peridium": 11, "gleba": 12,
+         "ostiole": 13, "subgleba": 14, "endoperidium": 15, "peridioles": 16}
 NAME = {v: k for k, v in CODES.items()}
 PARENT = {"background": None, "fungus": None,
           "cap": "fungus", "hymenium": "fungus", "stem": "fungus", "section": "fungus",
           "gills": "hymenium", "pores": "hymenium", "other_hymenium": "hymenium",
-          "gleba": "hymenium", "peridium": "fungus", "ring": "stem", "base": "stem"}
+          "gleba": "hymenium", "peridium": "fungus", "ring": "stem", "base": "stem",
+          "ostiole": "peridium", "endoperidium": "peridium", "subgleba": "stem",
+          "peridioles": "gleba"}
 
-# The part buttons (the mockup's eight, in its order and colours). "Not sure" stores "fungus":
-# fungus whose part can't be told (the how-to: "It still tells Vision 'this is fungus'").
-BUTTONS: tuple[tuple[str, str, str], ...] = (
+# Every part's plain name and colour: (code, label, colour), in the order parts are listed.
+# A group's button may call a part by its own word (a cup's "Outer surface" is stored as cap);
+# this is the name used where no group is in view. "fungus" is "Not sure": fungus whose part
+# can't be told (the how-to: "It still tells Vision 'this is fungus'").
+PARTS: tuple[tuple[str, str, str], ...] = (
     ("cap", "Cap", "#f08a24"),
     ("gills", "Gills", "#2f6fdb"),
     ("pores", "Pores", "#1e9e8f"),
@@ -50,19 +57,18 @@ BUTTONS: tuple[tuple[str, str, str], ...] = (
     ("stem", "Stem", "#f5d33b"),
     ("ring", "Ring", "#e0457b"),
     ("base", "Base / volva", "#7c4ddb"),
+    ("peridium", "Outer skin", "#16a34a"),      # green: its old pale tan vanished on tan cups
+    ("ostiole", "Pore at the top", "#0e7490"),
+    ("endoperidium", "Spore sac", "#d946ef"),
+    ("gleba", "Spore mass", "#6e5032"),
+    ("peridioles", "Eggs", "#be123c"),
+    ("subgleba", "Sterile base", "#a16207"),
     ("fungus", "Not sure", "#a8a29e"),
-)
-# Parts an expert's gold marks may hold that have no button yet (part buttons by group are
-# drafted, not decided): shown in check results and in Vision's guess.
-OTHER_PARTS: tuple[tuple[str, str, str], ...] = (
     ("hymenium", "Spore surface (which kind unsure)", "#8da0c8"),
     ("section", "Cut open", "#f2a65a"),
-    ("peridium", "Outer skin", "#e6c878"),
-    ("gleba", "Spore mass", "#6e5032"),
 )
-LABELS = {code: label for code, label, _ in BUTTONS + OTHER_PARTS}
-COLOURS = {code: colour for code, _, colour in BUTTONS + OTHER_PARTS}
-BUTTON_CODES = tuple(c for c, _, _ in BUTTONS)
+LABELS = {code: label for code, label, _ in PARTS}
+COLOURS = {code: colour for code, _, colour in PARTS}
 KNOWN_PARTS = frozenset(LABELS)
 
 # Tips for a part not matched on a check photo (the how-to's "Common mistake" column).
@@ -82,12 +88,207 @@ TIPS = {
 }
 
 
+FUNGUS_UNSURE = "Fungus (part unsure)"     # Vision's guess of "fungus": not a button's "Not sure"
+
+
 def ancestors(name: str) -> list[str]:
     """[name, its parent, ..., root]."""
     out = [name]
     while PARENT.get(out[-1]) is not None:
         out.append(PARENT[out[-1]])
     return out
+
+
+# --- part buttons by group ---------------------------------------------------------------------
+#
+# Steve's draft "Mushroom parts by group: draft for Vision's part detector" (2026-12-18; Claude
+# Docs 999f4449): each group has its own buttons, a button being the group's word for a part
+# (stored as that part, so a chanterelle's Ridges and a cup's Inner surface are both
+# other_hymenium), plus Not sure. A photo's group comes from its record's genus; a genus not
+# listed gets General. The person can switch group when the photo shows something else.
+
+@dataclass(frozen=True)
+class GroupButton:
+    part: str               # the part it stores
+    label: str              # the group's word for it
+    what: str               # "What to color"
+
+
+@dataclass(frozen=True)
+class PartGroup:
+    code: str
+    label: str
+    buttons: tuple[GroupButton, ...]
+    genera: tuple[str, ...] = ()
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        return tuple(b.part for b in self.buttons)
+
+    def label_of(self, part: str) -> str:
+        for b in self.buttons:
+            if b.part == part:
+                return b.label
+        return LABELS.get(part, part)
+
+
+NOT_SURE = GroupButton("fungus", "Not sure", "Clearly fungus, but you can't tell which part")
+
+
+def _group(code: str, label: str, rows: tuple, genera: str = "") -> PartGroup:
+    return PartGroup(code, label, tuple(GroupButton(*r) for r in rows) + (NOT_SURE,),
+                     tuple(g.strip() for g in genera.split(",") if g.strip()))
+
+
+GENERAL = "general"
+GROUPS: tuple[PartGroup, ...] = (
+    _group("gilled", "Gilled mushrooms", (
+        ("cap", "Cap", "Top surface, out to the edge"),
+        ("gills", "Gills", "Blade-like plates under the cap"),
+        ("stem", "Stem", "From under the cap to where the bulb starts"),
+        ("ring", "Ring", "Skirt or ring zone on the stem, including cobwebby veil remnants"),
+        ("base", "Base / volva", "Bulb, cup or sac at the bottom")),
+        # The draft's list, then genera of the photo sets it did not name (Collybia,
+        # Laccaria, Lentinellus) and Phylloporus, a bolete with gills (its "Watch for").
+        "Amanita, Agaricus, Russula, Lactarius, Cortinarius, Mycena, Pleurotus, Armillaria, "
+        "Gymnopus, Inocybe, Pluteus, Entoloma, Tricholoma, Lepiota, Leucoagaricus, Hygrocybe, "
+        "Coprinellus, Psathyrella, Pholiota, Hypholoma, Hygrophoropsis, Collybia, Laccaria, "
+        "Lentinellus, Phylloporus"),
+    _group("boletes", "Boletes", (
+        ("cap", "Cap", "Top surface"),
+        ("pores", "Pores", "Sponge-like underside: the tube mouths"),
+        ("stem", "Stem", "Whole stem, including any net pattern"),
+        ("ring", "Ring", "Ring or veil, as on many Suillus")),
+        "Boletus, Suillus, Leccinum, Tylopilus, Xerocomellus, Retiboletus, Strobilomyces, "
+        "Gyroporus, Butyriboletus, Imleria, Aureoboletus, Baorangia"),
+    _group("polypores", "Polypores and brackets", (
+        ("cap", "Upper surface", "Top of the shelf or cap"),
+        ("pores", "Pore surface", "Underside with pores"),
+        ("stem", "Stalk", "Stalk, when there is one")),
+        "Trametes, Ganoderma, Fomitopsis, Fomes, Laetiporus, Grifola, Cerioporus, Polyporus, "
+        "Trichaptum, Daedaleopsis, Phellinus, Inonotus, Bjerkandera, Pycnoporus, Lenzites, "
+        "Gloeophyllum, Trametopsis"),
+    _group("chanterelles", "Chanterelles", (
+        ("cap", "Cap", "Top surface"),
+        ("other_hymenium", "Ridges", "Blunt, forked false gills running down the stem"),
+        ("stem", "Stem", "Below where the ridges end")),
+        "Cantharellus, Craterellus, Gomphus, Turbinellus"),
+    _group("teeth", "Tooth fungi", (
+        ("cap", "Cap", "Top surface, when there is a cap"),
+        ("other_hymenium", "Teeth", "Spines under the cap, or hanging from branches as on Hericium"),
+        ("stem", "Stem", "Stem or attachment")),
+        "Hydnum, Hericium, Sarcodon, Hydnellum, Phellodon, Climacodon, Auriscalpium"),
+    _group("puffballs", "Puffballs", (
+        ("peridium", "Outer skin", "The coat, with its spines, warts or granules"),
+        ("ostiole", "Pore at the top", "The opening spores puff out of"),
+        ("gleba", "Spore mass", "Inside: white when young, olive-brown powder when ripe; only on "
+                                "cut or broken ones"),
+        ("subgleba", "Sterile base", "Spongy, chambered base under the spore mass, as on "
+                                     "Lycoperdon and Calvatia")),
+        "Lycoperdon, Apioperdon, Calvatia, Bovista, Vascellum"),
+    _group("earthballs", "Earthballs", (
+        ("peridium", "Thick skin", "Warty or cracked, usually yellowish skin"),
+        ("gleba", "Spore mass", "Purple-black, marbled inside"),
+        ("base", "Rooting base", "Root-like cords or pinched base at the bottom")),
+        "Scleroderma, Pisolithus"),
+    _group("earthstars", "Earthstars", (
+        ("peridium", "Rays", "The star-shaped outer layer"),
+        ("endoperidium", "Spore sac", "The round, papery inner ball"),
+        ("ostiole", "Pore at the top", "The opening on top of the spore sac")),
+        "Geastrum, Astraeus, Myriostoma"),
+    _group("birds_nests", "Bird's nest fungi", (
+        ("peridium", "Cup", "The nest, inside and out"),
+        ("peridioles", "Eggs", "The spore packets in the cup")),
+        "Crucibulum, Cyathus, Nidula"),
+    _group("stinkhorns", "Stinkhorns", (
+        ("base", "Egg / volva", "The jelly-filled egg, or the cup it leaves"),
+        ("stem", "Stalk or arms", "Hollow spongy stalk; the lattice or arms on Clathrus"),
+        ("cap", "Head", "The cap-like top under the slime on Phallus"),
+        ("gleba", "Slime", "The olive-brown, foul-smelling spore slime")),
+        "Phallus, Mutinus, Clathrus, Lysurus, Pseudocolus"),
+    _group("cups", "Cup fungi", (
+        ("other_hymenium", "Inner surface", "The lining of the cup, where spores form"),
+        ("cap", "Outer surface", "The outside of the cup"),
+        ("stem", "Stem", "Stem, when there is one")),
+        "Peziza, Paragalactinia, Aleuria, Sarcoscypha, Scutellinia, Urnula, Galiella, "
+        "Chlorociboria, Otidea, Tarzetta"),
+    _group("morels", "Morels, false morels and Helvella", (
+        ("other_hymenium", "Head", "Pitted (morels), brain-like (Gyromitra) or saddle-shaped "
+                                   "(Helvella)"),
+        ("cap", "Underside of the saddle", "The sterile underside of a Helvella saddle"),
+        ("stem", "Stem", "Whole stem, ribbed or smooth")),
+        "Morchella, Gyromitra, Helvella, Verpa"),
+    _group("jelly", "Jelly fungi", (
+        ("other_hymenium", "Spore-bearing face", "The smooth or veined face, as under wood ear"),
+        ("cap", "Sterile face", "The hairy or dull face, as on top of wood ear"),
+        ("base", "Attachment", "Where it joins the wood")),
+        "Auricularia, Exidia, Tremella, Dacrymyces, Pseudohydnum, Dacryopinax"),
+    _group("corals", "Coral fungi", (
+        ("other_hymenium", "Branches", "Branches and tips"),
+        ("stem", "Trunk", "The shared base the branches rise from")),
+        "Ramaria, Clavulina, Clavaria, Clavulinopsis, Artomyces, Calocera"),
+    _group("crusts", "Crusts and parchments", (
+        ("other_hymenium", "Spore-bearing surface", "The smooth, wrinkled or warty face"),
+        ("cap", "Upper surface", "Top of the shelf, when it curls out as on Stereum")),
+        "Stereum, Phlebia, Peniophora, Xylobolus, Chondrostereum, Hymenochaete, Merulius"),
+    # The parts in use before groups, for a genus not listed or a record named above genus.
+    _group(GENERAL, "General (group unknown)", (
+        ("cap", "Cap", "Top surface"),
+        ("gills", "Gills", "Blade-like plates under the cap"),
+        ("pores", "Pores", "Sponge-like underside"),
+        ("other_hymenium", "Other spore surface", "Teeth, ridges, a cup's lining, a coral's "
+                                                  "branches, a crust's face"),
+        ("stem", "Stem", "Stem or stalk"),
+        ("ring", "Ring", "Skirt or ring zone on the stem"),
+        ("base", "Base / volva", "Bulb, cup or sac at the bottom"),
+        ("peridium", "Outer skin", "The coat of a puffball, earthball or earthstar"),
+        ("gleba", "Spore mass", "The spore-filled inside, or a stinkhorn's slime"))),
+)
+GROUP_BY_CODE = {g.code: g for g in GROUPS}
+GENUS_GROUP = {genus.lower(): g.code for g in GROUPS for genus in g.genera}
+
+
+def group_for_name(name: str | None) -> str:
+    """The group for a record's name: its genus's group, else General (a genus not listed, or
+    a name above genus such as "Agaricales")."""
+    genus = (name or "").strip().split(" ")[0].lower()
+    return GENUS_GROUP.get(genus, GENERAL)
+
+
+def group_or_general(code: str | None) -> PartGroup:
+    return GROUP_BY_CODE.get(code or "", GROUP_BY_CODE[GENERAL])
+
+
+def fit_to_group(part: str, group: PartGroup) -> str:
+    """A part read within a group: itself when the group has it or a part under it, else its
+    nearest parent that does, else "fungus". The draft: the detector "only chooses among the
+    photo's group's parts", so Vision's gills on a morel read as spore surface and its cap on a
+    puffball as fungus."""
+    if part == "background":
+        return part
+    allowed = {a for p in group.parts for a in ancestors(p)}
+    for a in ancestors(part):
+        if a in allowed:
+            return a
+    return "fungus"
+
+
+def check_group_parts(group: PartGroup, clicks: dict) -> None:
+    """Refuse colors on a part the group has no button for."""
+    for part in clicks:
+        if part not in group.parts:
+            raise BadClicks(f"{group.label} have no {LABELS.get(part, part)} button")
+
+
+def tip_for(group: PartGroup, part: str) -> str | None:
+    """The tip for a part not matched on a check photo: the how-to's tip when the group's
+    button means the part in its plain sense, else the group's "What to color"."""
+    for b in group.buttons:
+        if b.part == part:
+            if b.label == LABELS.get(part) and part in TIPS:
+                return TIPS[part]
+            return b.what + "."
+    return TIPS.get(part)
 
 
 # --- sets ------------------------------------------------------------------------------------
@@ -103,6 +304,8 @@ SETS: tuple[PhotoSet, ...] = (
     PhotoSet("gilled", "Gilled mushrooms", "sae-parts"),
     PhotoSet("boletes", "Boletes and polypores", "sae-parts2"),
     PhotoSet("crusts", "Crusts, teeth, corals", "sae-parts3"),
+    # Steve's set 4 (60 photos picked, none marked yet): the groups with new parts.
+    PhotoSet("cups", "Cups, morels, puffballs, jelly and more", "sae-parts4"),
 )
 SET_BY_CODE = {s.code: s for s in SETS}
 FIRST_SET = "gilled"
@@ -441,15 +644,18 @@ PARTLY_COVER = 0.3
 
 
 def _sort_key(part: str) -> tuple[int, str]:
-    order = [c for c, _, _ in BUTTONS + OTHER_PARTS]
+    order = [c for c, _, _ in PARTS]
     return (order.index(part) if part in order else len(order), part)
 
 
-def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray]) -> dict:
+def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray],
+          group: "PartGroup | None" = None) -> dict:
     """Each part the expert colored, Matched / Partly / Missed against the person's colors.
     A part is met by the same part or one under it (gills meet an expert's "spore surface,
     unsure which"). Matched: overlap over union 0.5 or more. Partly: 0.2 or more, or 30% of
-    the expert's part covered. `instead`: the other part the person colored over most of it."""
+    the expert's part covered. `instead`: the other part the person colored over most of it.
+    With a group, parts are named by its buttons (a cup's cap is "Outer surface")."""
+    name = group.label_of if group else (lambda p: LABELS.get(p, p))
     rows, points = [], 0.0
     for part in sorted(expert, key=_sort_key):
         e = expert[part]
@@ -474,10 +680,11 @@ def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray]) -> dict:
                 if o > best and o >= PARTLY_COVER * e.sum():
                     best, instead = o, p
         points += 1.0 if result == "matched" else 0.5 if result == "partly" else 0.0
-        rows.append({"part": part, "label": LABELS.get(part, part), "result": result,
+        rows.append({"part": part, "label": name(part), "result": result,
                      "iou": round(iou, 3), "instead": instead,
-                     "instead_label": LABELS.get(instead) if instead else None,
-                     "tip": None if result == "matched" else TIPS.get(part)})
+                     "instead_label": name(instead) if instead else None,
+                     "tip": None if result == "matched"
+                     else (tip_for(group, part) if group else TIPS.get(part))})
     return {"rows": rows, "matched": points, "total": len(rows)}
 
 
@@ -494,11 +701,27 @@ def check_score(results: Iterable[tuple[float, int]]) -> dict:
             "full": weight == 1.0}
 
 
-def guess_parts(labels: np.ndarray, grid: tuple[int, int], w: int, h: int) -> dict[str, np.ndarray]:
+def fitted_labels(labels: np.ndarray, group: "PartGroup | None") -> np.ndarray:
+    """Patch labels with each part read within the group (fit_to_group); unchanged without one."""
+    labels = np.asarray(labels)
+    if group is None:
+        return labels
+    lut = np.arange(max(CODES.values()) + 1)
+    for name, code in CODES.items():
+        lut[code] = CODES[fit_to_group(name, group)]
+    out = labels.astype(np.int64).copy()
+    known = (out >= 0) & (out < len(lut))
+    out[known] = lut[out[known]]
+    return out.astype(labels.dtype)
+
+
+def guess_parts(labels: np.ndarray, grid: tuple[int, int], w: int, h: int,
+                group: "PartGroup | None" = None) -> dict[str, np.ndarray]:
     """Vision's guess as part masks at w x h (each patch's label, nearest-neighbour), for
-    "Vision's guess is right" and for counting the parts Vision missed."""
+    "Vision's guess is right" and for counting the parts Vision missed; with a group, each
+    part read within it (fitted_labels)."""
     rows, cols = grid
-    lab = np.asarray(labels[:rows * cols]).reshape(rows, cols)
+    lab = fitted_labels(np.asarray(labels[:rows * cols]), group).reshape(rows, cols)
     yi = np.minimum((np.arange(h) * rows) // h, rows - 1)
     xi = np.minimum((np.arange(w) * cols) // w, cols - 1)
     full = lab[yi][:, xi]
@@ -584,24 +807,32 @@ class Pool:
                       z["photo_key"], z["record_key"], z["label"], z["photo_id"], z["grid"]))]
         return cls(set_code, photos, answers, str(z["model"]), str(z["model_sha256"]))
 
-    def guess(self, key: str) -> dict:
+    def guess(self, key: str, group: "PartGroup | None" = None) -> dict:
         """Vision's guess for the page: the grid, one part code per patch, the head's
-        confidence per patch (0-100), and a line per part found."""
+        confidence per patch (0-100), and a line per part found; each part read within the
+        photo's group (fitted_labels) and named by its buttons."""
+        group = group or group_or_general(group_for_name(self.by_key[key].label))
         p = self.by_key[key]
         rows, cols = p.grid
         n = rows * cols
-        labels = np.asarray(p.labels[:n], int)
+        labels = fitted_labels(np.asarray(p.labels[:n], int), group)
         conf = np.asarray(p.conf[:n], float)
         found = []
         for c in sorted({int(v) for v in labels if v}, key=lambda c: _sort_key(NAME.get(c, ""))):
             on = labels == c
-            found.append({"part": NAME.get(c, str(c)), "label": LABELS.get(NAME.get(c, ""), NAME.get(c)),
+            part = NAME.get(c, str(c))
+            found.append({"part": part,
+                          "label": FUNGUS_UNSURE if part == "fungus" else group.label_of(part),
                           "patches": int(on.sum()), "sure": round(float(conf[on].mean()) * 100)})
-        missing = [c for c in BUTTON_CODES if c != "fungus"
-                   and c not in {f["part"] for f in found}]
+        # A part is "not found" only when Vision found neither it nor a part above it (short of
+        # "fungus"): with spore surface found, a jelly's spore-bearing face isn't missing.
+        seen = {f["part"] for f in found} - {"fungus"}
+        missing = [c for c in group.parts if c != "fungus"
+                   and not seen & set(ancestors(c))]
         return {"grid": [rows, cols], "labels": labels.tolist(),
                 "conf": np.round(conf * 100).astype(int).tolist(), "found": found,
-                "not_found": missing, "model": Path(self.model).parent.name or self.model}
+                "not_found": missing, "group": group.code,
+                "model": Path(self.model).parent.name or self.model}
 
 
 def read_answers(folder: Path) -> dict[str, dict]:
@@ -924,8 +1155,12 @@ def run_cli(args, out=print) -> int:
 
 
 def marks_entry(photo_key: str, clicks: dict[str, list[Click]], accepted: bool, note: str = "",
-                views: list[str] = ()) -> dict:
-    """A saved coloring in marks.json's shape."""
-    return {"clicks": {p: [c.saved() for c in cs] for p, cs in clicks.items()},
-            "views": list(views), "done": True, "note": note, "accepted": bool(accepted),
-            "photo_key": photo_key}
+                views: list[str] = (), group: str | None = None) -> dict:
+    """A saved coloring in marks.json's shape, with the group whose buttons it was colored
+    with (which word each part had: a cup's "Outer surface" is stored as cap)."""
+    out = {"clicks": {p: [c.saved() for c in cs] for p, cs in clicks.items()},
+           "views": list(views), "done": True, "note": note, "accepted": bool(accepted),
+           "photo_key": photo_key}
+    if group:
+        out["group"] = group
+    return out

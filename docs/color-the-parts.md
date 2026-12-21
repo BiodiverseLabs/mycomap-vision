@@ -40,9 +40,55 @@ the design mockup (canvas artifact `8bc44095`, `project/Main.dc.html`) and the r
   a photo is served). Never a v1 val record (the release's `split = 'val'`) and never a record
   in the v1-test release. The gilled set comes first: the 300 photos of `data/sae-parts` that
   have DINOv3 patch features (`feats32.npz`), 60 of them Steve's check photos.
+- **Photo sets.** Four, picked in the "Photo sets" card: gilled (`sae-parts`), boletes and
+  polypores (`sae-parts2`), crusts, teeth and corals (`sae-parts3`), and cups, morels,
+  puffballs, jelly and more (`sae-parts4`, Steve's set 4: 300 photos with features, none
+  marked yet, so no check photos). A set opens where its pool file exists. Sets 2 and 3 have
+  features for their 60 check photos only, so built today they would offer nothing but
+  check photos: they wait for features on more photos.
 - **Queues.** "Your own observations" (photos in the set whose iNat or MO owner is one of the
   person's linked accounts, read from mycomap.org as Your collections does), then "Photos
   Vision is least sure about" (lowest mean confidence over the patches it calls fungus).
+
+## Part buttons by group
+
+From Steve's draft "Mushroom parts by group: draft for Vision's part detector" (Claude Docs
+`999f4449`, 2026-12-18), built as written; its open questions are still open (below).
+
+- **15 groups and General**, each with its own buttons plus Not sure: gilled, boletes,
+  polypores and brackets, chanterelles, tooth fungi, puffballs, earthballs, earthstars, bird's
+  nest fungi, stinkhorns, cup fungi, morels / false morels / *Helvella*, jelly fungi, coral
+  fungi, crusts and parchments. General has the parts in use before groups.
+- **A button is the group's word for a part.** It is stored as that part: a chanterelle's
+  Ridges, a hedgehog's Teeth and a cup's Inner surface are all `other_hymenium`; a polypore's
+  Stalk is `stem`; a cup's Outer surface is `cap`. So every mark made so far keeps its
+  meaning, and no group has two buttons for one part. The saved entry also keeps `group`, so
+  which word was used can always be read back.
+- **Four new parts**, codes 13 to 16 (codes never change), with the draft's parents:
+  `ostiole` (Pore at the top) and `endoperidium` (Spore sac) under `peridium` (Outer skin),
+  `subgleba` (Sterile base) under `stem`, `peridioles` (Eggs) under `gleba` (Spore mass).
+- **The group comes from the record's genus** (`group_for_name`): the draft's genus list, plus
+  genera of the four photo sets it did not name (Collybia, Laccaria, Lentinellus to gilled;
+  Baorangia to boletes; Trametopsis to polypores; Merulius to crusts) and Phylloporus (a bolete
+  with gills, the draft's "Watch for") to gilled. A genus not listed, or a name above genus,
+  gets General. *Sparassis* and toothed crusts such as *Irpex* stay General until Steve
+  answers which group they go in.
+- **The person can switch group** ("Buttons for" on the page). Colors on a part the new group
+  has no button for come off, with a note saying so. Save refuses a part the photo's group has
+  no button for (400).
+- **Vision's guess is read within the group** (`fit_to_group`): a part the group has no place
+  for reads as its nearest parent the group has, else as fungus. Gills on a morel show as
+  spore surface (which kind unsure); a cap on a puffball as fungus (part unsure). This is the
+  page's reading of the head's answer; the head itself is not yet trained to choose only
+  among a group's parts.
+- **Check results** name parts by the group's buttons, and a tip for a part the group calls by
+  its own word is that button's "What to color" (a cup's cap gets "The outside of the cup.",
+  not the gilled tip about stopping where the gills begin).
+
+Open in the draft: whether the spore surfaces and the sterile faces get numbers of their own,
+where Sterile base sits, how many marks a group needs before its finer parts train alone,
+*Sparassis* and toothed crusts, Ring and Base on every gilled photo or only some genera, and
+missing groups (truffles, lichens, slime molds, rusts).
 
 ## Where the guess comes from
 
@@ -112,7 +158,7 @@ for the next part-head training run.
 
 ## Code
 
-- `src/mycomap_vision/color_parts.py`: sets, parts, click format, the mask ladder, grading,
+- `src/mycomap_vision/color_parts.py`: sets, parts, groups and their buttons, click format, the mask ladder, grading,
   the check score, the pool and answers files, and the store.
 - `src/mycomap_vision/color_parts_sam.py`: SAM on CPU (lazy load, embedding cache, idle unload).
 - `src/mycomap_vision/color_parts_api.py`: the routes, registered by `api.create_app`.
@@ -123,6 +169,6 @@ for the next part-head training run.
 
 ## Not in this version
 
-Levels, streaks, the round report and retrain-on-fill, two people per photo, part buttons by
-group (drafted, not decided), the free-sequencing reward (on hold), a phone layout, and live
-guesses for photos without features.
+Levels, streaks, the round report and retrain-on-fill, two people per photo, a part head
+trained to choose only among a group's parts, the free-sequencing reward (on hold), a phone
+layout, and live guesses for photos without features.

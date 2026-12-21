@@ -2,13 +2,42 @@
 // kept apart from React so it can be tested. Clicks use the gold marks' format (marks.json):
 // [x, y, label, size, grow], x and y 0-1 of the photo; a drag along a part adds its points sixth.
 
-import type { PartClick, PartsCheckRow, PartsGuess, PartsMask, PartsRung, PartsSaved } from "./api";
+import type { PartButton, PartClick, PartsCheckRow, PartsGroup, PartsGuess, PartsMask, PartsRung, PartsSaved } from "./api";
 
 /** The part detector's codes (part_taxonomy: they never change). */
 export const PART_OF_CODE: Record<number, string> = {
   0: "background", 1: "cap", 2: "gills", 3: "stem", 4: "ring", 5: "base", 6: "section", 7: "fungus",
   8: "pores", 9: "hymenium", 10: "other_hymenium", 11: "peridium", 12: "gleba",
+  13: "ostiole", 14: "subgleba", 15: "endoperidium", 16: "peridioles",
 };
+
+/** The group's buttons, else General's (the last group). */
+export function groupOf(groups: PartsGroup[], code: string): PartsGroup {
+  return groups.find((g) => g.code === code) ?? groups[groups.length - 1];
+}
+
+/** Each part's name as the group calls it (a cup's cap is "Outer surface"), else its plain name. */
+export function groupLabels(parts: PartButton[], group: PartsGroup): Record<string, string> {
+  return { ...Object.fromEntries(parts.map((p) => [p.code, p.label])),
+           ...Object.fromEntries(group.buttons.map((b) => [b.code, b.label])) };
+}
+
+/** Switching a photo to another group's buttons: colors on a part the new group has no button
+ *  for are dropped (Save would refuse them), with their clicks in Undo's history. */
+export function switchGroup(clicks: Clicks, history: string[], to: PartsGroup):
+  { clicks: Clicks; history: string[]; dropped: string[] } {
+  const keep = new Set(to.buttons.map((b) => b.code));
+  const dropped = Object.keys(clicks).filter((p) => !keep.has(p));
+  return { clicks: Object.fromEntries(Object.entries(clicks).filter(([p]) => keep.has(p))),
+           history: history.filter((p) => keep.has(p)), dropped };
+}
+
+/** The line under the group picker: where the photo's buttons came from. */
+export function groupNote(genus: string, from: string, group: PartsGroup, groups: PartsGroup[]): string {
+  if (group.code !== from) return `You switched this photo to ${group.label}. Its record's genus, ${genus}, gives ${groupOf(groups, from).label}.`;
+  if (group.code === "general") return `${genus || "This record's name"} is not on the genus list yet, so this photo has the general buttons. Pick its group above if you know it.`;
+  return `From the record's genus, ${genus}. Switch if the photo shows something else.`;
+}
 
 export type Point = [number, number];
 export type Click = [number, number, 0 | 1, number | null, number, Point[]?];
@@ -131,7 +160,8 @@ export function guessPixels(guess: PartsGuess, colors: Record<string, string>, a
 /** One line on Vision's guess: how sure it is of each part it found, and what it found none of. */
 export function guessLine(guess: PartsGuess, labels: Record<string, string>): string {
   if (!guess.found.length) return "Vision's guess: it found no mushroom parts here.";
-  const found = guess.found.map((f) => `${labels[f.part] ?? f.label} ${f.sure}% sure (${f.patches} ${f.patches === 1 ? "square" : "squares"})`);
+  // The server names found parts as the photo's group does (and fungus as "Fungus (part unsure)").
+  const found = guess.found.map((f) => `${f.label || labels[f.part]} ${f.sure}% sure (${f.patches} ${f.patches === 1 ? "square" : "squares"})`);
   const none = guess.not_found.map((p) => (labels[p] ?? p).toLowerCase());
   return `Vision's guess: ${found.join(" · ")}${none.length ? ` · no ${none.join(", no ")} found` : ""}.`;
 }

@@ -1539,6 +1539,12 @@ export type PartClick = (number | null | [number, number][] | undefined)[];
 
 export interface PartButton { code: string; label: string; color: string }
 
+/** A group's button: the group's word for a part (a cup's "Outer surface" stores cap). */
+export interface PartsGroupButton extends PartButton { what: string }
+
+/** A group of fungi and its part buttons (Steve's "Mushroom parts by group" draft). */
+export interface PartsGroup { code: string; label: string; buttons: PartsGroupButton[] }
+
 export interface PartsGuess {
   grid: [number, number];
   /** One part code per patch, row by row (0 background). */
@@ -1547,6 +1553,8 @@ export interface PartsGuess {
   conf: number[];
   found: { part: string; label: string; patches: number; sure: number }[];
   not_found: string[];
+  /** The group the guess was read within: a part the group has no place for reads as its parent. */
+  group?: string;
   model: string;
 }
 
@@ -1558,6 +1566,9 @@ export interface PartsPhoto {
   image: string;
   width: number;
   height: number;
+  /** The group whose buttons the photo starts with: its record's genus's, else "general". */
+  group: string;
+  genus: string;
   guess: PartsGuess;
   queue: PartsQueue;
 }
@@ -1574,8 +1585,9 @@ export interface PartsMe { photos: number; missed_parts: number; check: PartsChe
 export interface PartsState {
   set: string;
   sets: { code: string; label: string; open: boolean; photos: number; check_photos: number }[];
+  /** Every part's plain name and colour. */
   parts: PartButton[];
-  other_parts: PartButton[];
+  groups: PartsGroup[];
   round: { colored: number; people: number; target: number };
   queues: Record<PartsQueue, number>;
   me: PartsMe;
@@ -1612,7 +1624,9 @@ export const colorPartsApi = {
       `/api/color-parts/next?set=${encodeURIComponent(set)}&queue=${queue}`),
   warm: (photo_key: string) => postJson<{ ready: boolean; seconds: number }>("/api/color-parts/warm", { photo_key }),
   mask: (photo_key: string, clicks: PartClick[]) => postJson<PartsMask>("/api/color-parts/mask", { photo_key, clicks }),
-  save: (body: { photo_key: string; clicks: Record<string, PartClick[]>; accepted: boolean; note?: string }) =>
+  guess: (photo_key: string, group: string) =>
+    getJson<{ guess: PartsGuess }>(`/api/color-parts/guess?photo_key=${encodeURIComponent(photo_key)}&group=${encodeURIComponent(group)}`),
+  save: (body: { photo_key: string; clicks: Record<string, PartClick[]>; accepted: boolean; group: string; note?: string }) =>
     postJson<PartsSaved>("/api/color-parts/save", body),
   skip: (photo_key: string) => postJson<{ skipped: boolean }>("/api/color-parts/skip", { photo_key }),
 };

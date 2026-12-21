@@ -192,6 +192,13 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
                 return pool
         raise HTTPException(404, "this photo is not in a Color the parts set")
 
+    def group_of(code) -> "cp.PartGroup":
+        """A group the page names, refusing one that isn't."""
+        g = cp.GROUP_BY_CODE.get(str(code or ""))
+        if g is None:
+            bad(ValueError(f"no part group {code!r}"))
+        return g
+
     def need_sam() -> None:
         st = masker.state()
         if not st.get("installed", True):
@@ -239,9 +246,11 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
                       "photos": len(pools[s.code].photos) if s.code in pools else 0,
                       "check_photos": len(cp.read_answers(settings.folder).get(s.code, {}))}
                      for s in cp.SETS],
-            "parts": [{"code": c, "label": lab, "color": col} for c, lab, col in cp.BUTTONS],
-            "other_parts": [{"code": c, "label": lab, "color": col}
-                            for c, lab, col in cp.OTHER_PARTS],
+            "parts": [{"code": c, "label": lab, "color": col} for c, lab, col in cp.PARTS],
+            "groups": [{"code": g.code, "label": g.label,
+                        "buttons": [{"code": b.part, "label": b.label, "what": b.what,
+                                     "color": cp.COLOURS[b.part]} for b in g.buttons]}
+                       for g in cp.GROUPS],
             "round": {**store.set_stats(pool.set_code), "target": cp.ROUND_TARGET},
             "queues": {"mine": len([k for k in own if k not in seen]),
                        "unsure": len([p for p in pool.photos if not p.gold
@@ -277,14 +286,24 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
                 _, w, h = work_image(key)
             except HTTPException:
                 continue
+            group = cp.group_for_name(p.label)
             return {"photo": {
                 "photo_key": key, "record_key": p.record_key, "name": p.label,
                 "observation_url": observation_url(p.record_key),
                 "image": f"/api/color-parts/photo/{key}", "width": w, "height": h,
-                "guess": pool.guess(key), "queue": queue}}
+                "group": group, "genus": (p.label or "").split(" ")[0],
+                "guess": pool.guess(key, cp.GROUP_BY_CODE[group]), "queue": queue}}
         return {"photo": None,
                 "reason": ("None of your own observations are in this set yet."
                            if queue == "mine" else "Every photo in this set is colored.")}
+
+    @app.get("/api/color-parts/guess")
+    def cp_guess(request: Request, photo_key: str, group: str):
+        """Vision's guess on a photo read within another group, when the person switches the
+        photo's buttons (the photo shows something its genus's group doesn't fit)."""
+        staff(request)
+        pool = find(photo_key)
+        return {"guess": pool.guess(photo_key, group_of(group))}
 
     @app.get("/api/color-parts/photo/{photo_key}")
     def cp_photo(request: Request, photo_key: str):
@@ -348,8 +367,12 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
         key = str(body.get("photo_key") or "")
         pool = find(key)
         accepted = bool(body.get("accepted"))
+        p = pool.by_key[key]
+        # The buttons it was colored with: the page's, else its genus's group.
+        group = group_of(body.get("group") or cp.group_for_name(p.label))
         try:
             clicks = cp.parse_part_clicks(body.get("clicks") or {})
+            cp.check_group_parts(group, clicks)
         except cp.BadClicks as e:
             bad(e)
         if not clicks and not accepted:
@@ -363,20 +386,19 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
         sam = sam_for(key)
         masks = {part: cp.part_mask(sam, w, h, cs) for part, cs in clicks.items()}
         masks = {p: m for p, m in masks.items() if m.any()}
-        p = pool.by_key[key]
-        guess = cp.guess_parts(p.labels, p.grid, w, h)
+        guess = cp.guess_parts(p.labels, p.grid, w, h, group)
         missed = cp.missed_by_vision(masks, guess)
         check = None
         is_check = p.gold and key in pool.answers
         if is_check:
             expert = expert_masks(pool, key, w, h)
             graded = {**guess, **masks} if accepted else masks
-            check = cp.grade(graded, expert)
+            check = cp.grade(graded, expert, group)
             check["expert"] = {part: b64(cp.mask_png(m)) for part, m in expert.items()}
             check["yours"] = {part: b64(cp.mask_png(m)) for part, m in graded.items()}
         score = cp.check_score(store.checks(user)
                                + ([(check["matched"], check["total"])] if check else []))
-        entry = cp.marks_entry(key, clicks, accepted, note_text, views)
+        entry = cp.marks_entry(key, clicks, accepted, note_text, views, group.code)
         store.save(user, key, pool.set_code, "accepted" if accepted and not clicks else "done",
                    entry, masks, check_photo=is_check, weight=score["weight"], missed=missed,
                    guess_model=pool.model_sha256 or None,
@@ -384,7 +406,7 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
                           "rows": check["rows"]} if check else None)
         return {"saved": True, "status": "accepted" if accepted and not clicks else "done",
                 "missed_parts": missed,
-                "missed_labels": [cp.LABELS.get(m, m) for m in missed],
+                "missed_labels": [group.label_of(m) for m in missed],
                 "check": check, "me": me_stats(user, pool.set_code)}
 
     @app.post("/api/color-parts/skip")
