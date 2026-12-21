@@ -6,7 +6,7 @@ import { ArrowUpRight, CalendarDays, Camera, Check, ChevronRight, Circle, Circle
          TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EcologyNotes, OtherLifeBox } from "@/components/OtherLife";
-import { ecologyLine, ecologyPhotos, ecologyShort, otherLifeShown } from "@/lib/otherLife";
+import { ecologyLine, ecologyPhotos, ecologyShort, otherLifeForInat, otherLifeShown } from "@/lib/otherLife";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -1291,7 +1291,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {life && <div className={banner ? "mt-4" : ""}><OtherLifeBox life={life} /></div>}
         {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
-        <LifeAnswer.Provider value={life}>
+        <LifeAnswer.Provider value={otherLifeForInat(r)}>
           <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
         </LifeAnswer.Provider>
         {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}

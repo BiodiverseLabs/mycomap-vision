@@ -140,6 +140,11 @@ API is unchanged either way: `POST /api/v1/identify` keeps pointing to `/identif
 - **When:** a find where no photo shows a fungus, or one looks like a slime mould, gets
   `other_life` (`answer`, `likely_genus`, `suggestions`, `summary`, `region`), shown under the
   amber notice as "Not a fungus? Likely genus". Signed-out visitors see it too.
+- **Unsure finds (Steve, 2026-12-20):** a find the gate is unsure of gets it too, between the
+  "Not sure this is a fungus" notice and MycoMap's look-alikes (still without a chance), unless
+  the general names themselves read it as a fungus (`site_life.life_kind`): then the look-alikes
+  are the answer. iNaturalist's suggestions on such a find are still compared with MycoMap's
+  answer, and the next steps stay "check it's a fungus" ones.
 - **Ecology note:** in a fungus find, a photo left out as no fungus, or tagged a habitat photo,
   gets `ecology` when the list is sure of its genus and the genus isn't a fungus ("Photo 3 looks
   like Fagus (beeches), likely American beech"). Notes on what a fungus grows on, read from the
