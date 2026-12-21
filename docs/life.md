@@ -141,6 +141,7 @@ API is unchanged either way: `POST /api/v1/identify` keeps pointing to `/identif
   `other_life` (`answer`, `likely_genus`, `suggestions`, `summary`, `region`), shown under the
   amber notice as "Not a fungus? Likely genus". Signed-out visitors see it too.
 - **Unsure finds (Steve, 2026-12-20):** a find the gate is unsure of gets it too, between the
+- **No record-firsts panel on such a find (Steve, 2026-12-21).** Where the general names call an unsure find something other than a fungus, the panel under the answer (which number record the top look-alike would be, the runner-up, the collection recommendation) is left out: every line of it is about a fungus the photos don't show (`findContextShown`).
   "Not sure this is a fungus" notice and MycoMap's look-alikes (still without a chance), unless
   the general names themselves read it as a fungus (`site_life.life_kind`): then the look-alikes
   are the answer. iNaturalist's suggestions on such a find are still compared with MycoMap's

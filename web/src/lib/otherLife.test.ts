@@ -5,7 +5,7 @@ import type { FindGate, OtherLife, PhotoResult } from "./api";
 import { gateBanner, WHAT_NEXT, whatNext } from "./gate";
 import {
   called, ecologyLine, ecologyPhotos, ecologyShort, kindLabel, LIFE_FOOTNOTE, LIFE_NEXT, LIFE_TITLE, lifeHint, lifeInat,
-  lifeInatLine, lifeOthers, lifeSpecies, lifeSureAbove, otherLifeForInat, otherLifeShown, recordsNote,
+  findContextShown, lifeInatLine, lifeOthers, lifeSpecies, lifeSureAbove, otherLifeForInat, otherLifeShown, recordsNote,
 } from "./otherLife";
 
 const s = (name: string, kind = "plant", common: string | null = null, there: boolean | null = true) =>
@@ -121,6 +121,20 @@ test("iNaturalist is compared with the general names except on an unsure find", 
   assert.equal(otherLifeForInat({ gate: gate("unsure", "slime"), other_life: BINDWEED }), BINDWEED);
   assert.equal(otherLifeForInat({ gate: gate("unsure"), other_life: BINDWEED }), null);
   assert.equal(otherLifeForInat({ gate: gate("fungus"), other_life: BINDWEED }), null);
+});
+
+test("an unsure find the general names call a plant, moss or animal shows no record-firsts panel", () => {
+  const MOSS: OtherLife = { ...BINDWEED, answer: { rank: "species", name: "Leucobryum glaucum", common_name: "Pincushion Moss", kind: "moss_or_liverwort" } };
+  assert.equal(findContextShown({ gate: gate("unsure"), other_life: MOSS }), false);
+  assert.equal(findContextShown({ gate: gate("unsure"), other_life: SPIDER }), false);
+  assert.equal(findContextShown({ gate: gate("unsure", "slime"), other_life: BINDWEED }), false);
+  // The general names read the photos as a fungus, or give none: the panel stays.
+  const FUNGUS: OtherLife = { ...BINDWEED, answer: { rank: "genus", name: "Amanita", common_name: null, kind: "fungus" } };
+  assert.equal(findContextShown({ gate: gate("unsure", "slime"), other_life: FUNGUS }), true);
+  assert.equal(findContextShown({ gate: gate("unsure"), other_life: null }), true);
+  // A fungus find keeps it whatever the general names say.
+  assert.equal(findContextShown({ gate: gate("fungus"), other_life: BINDWEED }), true);
+  assert.equal(findContextShown({ gate: null, other_life: null }), true);
 });
 
 // --- the notice and next steps -----------------------------------------------------------------

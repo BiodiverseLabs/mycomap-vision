@@ -6,7 +6,7 @@ import { ArrowUpRight, CalendarDays, Camera, Check, ChevronRight, Circle, Circle
          TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EcologyNotes, OtherLifeBox } from "@/components/OtherLife";
-import { ecologyLine, ecologyPhotos, ecologyShort, otherLifeForInat, otherLifeShown } from "@/lib/otherLife";
+import { ecologyLine, ecologyPhotos, ecologyShort, findContextShown, otherLifeForInat, otherLifeShown } from "@/lib/otherLife";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -1294,7 +1294,7 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
         <LifeAnswer.Provider value={otherLifeForInat(r)}>
           <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
         </LifeAnswer.Provider>
-        {runId && answer && !gate.notFungus && <ContextPanel runId={runId} r={r} />}
+        {runId && answer && !gate.notFungus && findContextShown(r) && <ContextPanel runId={runId} r={r} />}
         <div className="space-y-6 px-4 py-5 sm:px-6">
           {answer && <SafetyNote />}
           {/* On a phone the specimens to compare with come right after the answer. */}
