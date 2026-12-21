@@ -29,7 +29,7 @@ from typing import Callable
 
 from fastapi.responses import JSONResponse
 
-from .settled import SETTLED_AT, SETTLED_RANKS, runner_up, settled
+from .settled import SETTLED_AT, SETTLED_RANKS, genus_chance, runner_up, settled
 from .settled import rule as confident_rule
 
 PREFIX = "/api/v1/"
@@ -308,7 +308,8 @@ class PhotoWindow:
 
 # Steve's answer-headline rule (settled.py; docs/api.md §4): genus and family at 0.70
 # (2026-10-11); species at 0.70, or leading the runner-up species by 0.30 at any chance
-# (Steve, 2026-12-20; was 0.50 with the runner-up below 0.20 from 2026-10-18).
+# (Steve, 2026-12-20; was 0.50 with the runner-up below 0.20 from 2026-10-18), its own genus
+# then at 0.70 or more (Steve, 2026-12-21).
 CONFIDENT_AT = SETTLED_AT  # genus and family; kept in GET /api/v1/models for compatibility
 CONFIDENT_RANKS = SETTLED_RANKS     # coarse to fine
 
@@ -318,7 +319,7 @@ def mark_confident(result: dict) -> dict:
     A rank's top name is confident when the find is a fungus by the gate (or the gate
     didn't run) and it is settled (settled.py): genus and family at CONFIDENT_AT; species
     at CONFIDENT_AT, or leading every other species (in `ranks` or `likely`) by at least
-    SPECIES_LEAD_MIN, and never a species far from every DNA record of
+    SPECIES_LEAD_MIN with its own genus at SPECIES_LEAD_GENUS_MIN, and never a species far from every DNA record of
     it (its place cue's `far_from_known`). `answer` is the finest confident rank. A
     withheld confidence (None) is never confident, nor is any rank outside
     CONFIDENT_RANKS."""
@@ -334,8 +335,11 @@ def mark_confident(result: dict) -> dict:
             # A species whose nearest DNA record is far away (placeprior.FAR_KM) is never the
             # answer (Steve, 2026-11-29): a top answer there was right under a third of the time.
             far = rank == "species" and (cands[0].get("place") or {}).get("far_from_known") is True
+            genus = (genus_chance(cands[0]["name"], (result.get("ranks") or {}).get("genus"),
+                                  (likely.get("genus") or {}).get("names"))
+                     if rank == "species" else None)
             top_ok = settled(rank, cands[0].get("confidence"), second,
-                             result.get("photos")) and not far
+                             result.get("photos"), genus) and not far
         for i, c in enumerate(cands):
             c["confident"] = bool(i == 0 and top_ok)
     for rank in CONFIDENT_RANKS:

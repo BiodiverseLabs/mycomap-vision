@@ -988,15 +988,22 @@ def decisions(rows: list[dict]) -> dict:
     """How often a rule calls the top name, and how often it is then right (Steve,
     2026-11-29), from the frozen answers alone:
       settled  Vision's answer headline and the API's `confident` (settled.py): species at
-               SETTLED_AT outright, or a lead of SPECIES_LEAD_MIN over the next;
+               SETTLED_AT outright, or a lead of SPECIES_LEAD_MIN over the next with its
+               own genus at SPECIES_LEAD_GENUS_MIN;
                genus at SETTLED_AT.
       sure     the collection rules' (SURE_TOP, next below SURE_NEXT); at genus only for the
                rows not sure at species, as the rules read it.
     Aggregates only."""
-    from .settled import rule, settled
+    from .settled import genus_chance, rule, settled
 
     def is_settled(rank):
-        return lambda r: settled(rank, *_tops(r, rank))
+        def check(r):
+            if rank != "species":
+                return settled(rank, *_tops(r, rank))
+            ranks = json.loads(r["ranks_json"] or "{}")
+            top = (ranks.get("species") or [{}])[0].get("name") or ""
+            return settled(rank, *_tops(r, rank), None, genus_chance(top, ranks.get("genus")))
+        return check
 
     def is_sure(rank):
         def check(r):

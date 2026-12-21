@@ -169,6 +169,7 @@ def test_every_example_shows_the_live_model_card():
     assert "beta" not in text, "v2 is the default"
     assert '"confident_at": 0.7' in models["response"]
     assert '"lead_at_least": 0.3' in models["response"], "the species rule (2026-12-20)"
+    assert '"lead_needs_genus": 0.7' in models["response"], "its genus at 70% (2026-12-21)"
     assert apidocs.ANSWER_EXAMPLE["model"] == apidocs.LIVE_MODEL
 
 
@@ -184,4 +185,6 @@ def test_the_outline_makes_no_pre_v1_claim_about_calibration_or_the_gate():
     # Species also when leading the next by 0.30 (Steve, 2026-12-20).
     assert "leading the next species by at least 0.30" in rows["confident"]
     assert "2026-12-20" in rows["confident"] and "confident_rule" in rows["confident"]
+    # Its own genus then at 0.70 (Steve, 2026-12-21).
+    assert "with its own genus at least 0.70" in rows["confident"] and "2026-12-21" in rows["confident"]
     assert "below 0.60" in rows["gate"] and "0.70" not in rows["gate"]

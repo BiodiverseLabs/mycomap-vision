@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  alsoPossible, answerFor, isSettled, boxHints, breakdownLabel, breakdownOpen, confusedAside, confusedNote, coverageSummary, listedNames,
+  alsoPossible, answerFor, genusChance, isSettled, boxHints, breakdownLabel, breakdownOpen, confusedAside, confusedNote, coverageSummary, listedNames,
   photoOnlyNote, placeCue, placeLines, placeWarns, publicNote, usesPlace,
 } from "./answer";
 import type { Candidate, IdentifyResult, LikelySet, Rank } from "./api";
@@ -58,21 +58,37 @@ test("a species just under 70% leading the runner-up by under 30 points is not s
 
 // Steve, 2026-12-20: a species is settled at 70% outright, or leading the runner-up by 30
 // points at any chance (was 50% with the runner-up below 20%); genus and family at 70%.
+// 2026-12-21: a species settled by its lead alone needs its own genus at 70%.
 test("the species rule: a 30-point lead at any chance, or 70% outright", () => {
-  assert.equal(isSettled("species", 0.62, 0.07), true, "the 2026-10-18 screenshot");
-  assert.equal(isSettled("species", 0.49, 0.02), true, "the 2026-12-19 screenshot");
-  assert.equal(isSettled("species", 0.35, 0.05), true, "30 points under 50%");
-  assert.equal(isSettled("species", 0.35, 0.06), false, "29 points");
-  assert.equal(isSettled("species", 0.62, 0.32), true, "exactly 30 points, despite float error");
-  assert.equal(isSettled("species", 0.55, 0.26), false);
-  assert.equal(isSettled("species", 0.55, 0.2), true, "the runner-up may now reach 20%");
-  assert.equal(isSettled("species", 0.72, 0.45), true, "settled outright");
-  assert.equal(isSettled("species", 0.3, null), true, "no other name known: the lead is the top");
-  assert.equal(isSettled("species", 0.85, 0.01, 1), false, "one photo still needs 90%");
-  assert.equal(isSettled("species", null, null), false, "a withheld chance");
+  const lead = (top: number | null, next: number | null, photos?: number) => isSettled("species", top, next, photos, 0.9);
+  assert.equal(lead(0.62, 0.07), true, "the 2026-10-18 screenshot");
+  assert.equal(lead(0.49, 0.02), true, "the 2026-12-19 screenshot");
+  assert.equal(lead(0.35, 0.05), true, "30 points under 50%");
+  assert.equal(lead(0.35, 0.06), false, "29 points");
+  assert.equal(lead(0.62, 0.32), true, "exactly 30 points, despite float error");
+  assert.equal(lead(0.55, 0.26), false);
+  assert.equal(lead(0.55, 0.2), true, "the runner-up may now reach 20%");
+  assert.equal(lead(0.72, 0.45), true, "settled outright");
+  assert.equal(lead(0.3, null), true, "no other name known: the lead is the top");
+  assert.equal(lead(0.85, 0.01, 1), false, "one photo still needs 90%");
+  assert.equal(lead(null, null), false, "a withheld chance");
   assert.equal(isSettled("genus", 0.69, 0.01), false, "genus still needs 70%");
   assert.equal(isSettled("genus", 0.6, 0.01), false);
   assert.equal(isSettled("family", 0.7, null), true);
+});
+
+test("a species named by its lead alone needs its own genus at 70%", () => {
+  assert.equal(isSettled("species", 0.43, 0.09, undefined, 0.5), false, "iNat 387202243: genus at 50%");
+  assert.equal(isSettled("species", 0.49, 0.04, undefined, 0.69), false, "iNat 400553901: genus at 69%");
+  assert.equal(isSettled("species", 0.49, 0.04, undefined, 0.7), true, "genus at exactly 70%");
+  assert.equal(isSettled("species", 0.49, 0.02), false, "its genus not known");
+  assert.equal(isSettled("species", 0.72, 0.45, undefined, 0.4), true, "70% outright needs no genus");
+  const r = result({
+    family: [c("Hymenochaetaceae", 0.92)], genus: [c("Xylodon", 0.3), c("Hyphodontia", 0.5)],
+    species: [c("Hyphodontia sp. 'arguta-IN01'", 0.43)],
+  });
+  assert.equal(genusChance(r, "Hyphodontia sp. 'arguta-IN01'"), 0.5, "its own genus, not the top one");
+  assert.equal(genusChance(r, "Mycena galericulata"), null);
 });
 
 test("the screenshot: Deconica montana 62% against 7% is the headline, over Deconica 85%", () => {
