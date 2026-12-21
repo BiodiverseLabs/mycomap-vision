@@ -546,3 +546,19 @@ def test_health_says_when_this_process_started(conn, tmp_path):
     c, _, _ = make_site(conn, tmp_path)
     started = c.get("/api/health").json()["started"]
     assert before <= started <= int(time.time())
+
+
+def test_a_provisioned_box_has_sam_for_color_the_parts():
+    """Color the parts runs SAM in the API process: the box needs the `parts` extra's
+    transformers pin and SAM's weights already in HF_HOME (it runs HF_HUB_OFFLINE=1)."""
+    import tomllib
+
+    from mycomap_vision import color_parts_sam
+    provision = read("provision.sh")
+    libs = re.search(r'MODEL_LIBS="\$\{MODEL_LIBS:-([^}]*)\}"', provision).group(1).split()
+    prefetch = re.search(r'PREFETCH="\$\{PREFETCH:-([^}]*)\}"', provision).group(1).split()
+    extras = tomllib.loads((config.REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    for pin in extras["project"]["optional-dependencies"]["parts"]:
+        assert pin in libs, pin
+    assert color_parts_sam.SAM_MODEL in prefetch
+    assert env_template()["HF_HUB_OFFLINE"] == "1"
