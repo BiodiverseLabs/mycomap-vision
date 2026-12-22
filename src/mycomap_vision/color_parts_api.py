@@ -393,9 +393,13 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
         if is_check:
             expert = expert_masks(pool, key, w, h)
             graded = {**guess, **masks} if accepted else masks
-            check = cp.grade(graded, expert, group)
+            check = cp.grade(graded, expert, group,
+                             own=cp.group_or_general(cp.group_for_name(p.label)))
+        if check and check["total"]:
             check["expert"] = {part: b64(cp.mask_png(m)) for part, m in expert.items()}
             check["yours"] = {part: b64(cp.mask_png(m)) for part, m in graded.items()}
+        else:                       # not a check photo, or nothing on it to ask for
+            check, is_check = None, False
         score = cp.check_score(store.checks(user)
                                + ([(check["matched"], check["total"])] if check else []))
         entry = cp.marks_entry(key, clicks, accepted, note_text, views, group.code)

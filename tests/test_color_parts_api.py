@@ -393,3 +393,16 @@ def test_a_check_photo_s_result_names_parts_by_the_group_s_buttons(conn, tmp_pat
     row = r["check"]["rows"][0]
     assert row["part"] == "cap" and row["label"] == "Outer surface" and row["result"] == "missed"
     assert row["instead_label"] == "Stem" and row["tip"] == "The outside of the cup."
+
+
+def test_switching_buttons_does_not_change_what_a_check_photo_asks_for(conn, tmp_path, monkeypatch):
+    # The expert's Cap has no puffball button: not asked, whichever buttons were used.
+    c, _, _ = make_site(conn, tmp_path, names={"inat:1004": "Lycoperdon perlatum"})
+    monkeypatch.setattr(cp, "CHECK_EVERY", 1)
+    as_user(c, "admin-1")
+    assert c.get("/api/color-parts/next").json()["photo"]["photo_key"] == "inat:1004"
+    r = c.post("/api/color-parts/save", json={
+        "photo_key": "inat:1004", "group": "general",
+        "clicks": {"stem": [[0.5, 0.5, 1, 1, 0]]}}).json()
+    assert r["saved"] and r["check"] is None                # nothing to ask: an ordinary photo
+    assert r["me"]["check"]["score"] is None

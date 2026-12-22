@@ -425,3 +425,71 @@ def test_vision_s_guess_says_fungus_plainly_and_misses_no_part_whose_parent_it_f
         "fungus": "Fungus (part unsure)", "hymenium": "Spore surface (which kind unsure)"}
     # Spore surface found: the spore-bearing face (under it) is not "missing"; the others are.
     assert g["not_found"] == ["cap", "base"]
+
+
+# --- boletes, brackets and corals: buttons for the parts Steve's own marks use (2026-12-21) ---
+
+def test_boletes_brackets_and_corals_have_a_button_for_every_part_steve_marked_on_them():
+    g = cp.GROUP_BY_CODE
+    # The parts of his marks on photo sets 2 and 3, by group.
+    assert {"cap", "pores", "stem", "section"} <= set(g["boletes"].parts)
+    assert {"cap", "pores", "other_hymenium", "base"} <= set(g["polypores"].parts)
+    assert {"other_hymenium", "stem", "base"} <= set(g["corals"].parts)
+    assert {"cap", "other_hymenium"} <= set(g["crusts"].parts)
+    assert g["polypores"].label_of("other_hymenium") == "Maze or teeth"
+    for group in cp.GROUPS:
+        assert set(group.either) <= set(group.parts) and len(group.either) in (0, 2)
+        colours = [cp.COLOURS[p] for p in group.parts]
+        assert len(set(colours)) == len(colours)
+
+
+def test_a_bracket_s_underside_is_matched_by_pores_or_maze_whichever_the_expert_used():
+    poly = cp.GROUP_BY_CODE["polypores"]
+    under = square(10, 10, 4)
+    for expert, user in (("pores", "other_hymenium"), ("other_hymenium", "pores")):
+        got = cp.grade({user: under}, {expert: under}, poly)
+        assert [(r["part"], r["result"]) for r in got["rows"]] == [(expert, "matched")]
+    # Both marks on one photo are one row, named for the larger, met by the two joined.
+    small, big = square(4, 4, 1), square(12, 12, 4)
+    got = cp.grade({"pores": small | big}, {"pores": small, "other_hymenium": big}, poly)
+    assert got["total"] == 1 and got["rows"][0]["part"] == "other_hymenium"
+    assert got["rows"][0]["result"] == "matched"
+    # The upper surface is still not the underside, and elsewhere the two stay apart.
+    assert cp.grade({"cap": under}, {"pores": under}, poly)["rows"][0]["result"] == "missed"
+    assert cp.grade({"other_hymenium": under}, {"pores": under},
+                    cp.GROUP_BY_CODE["general"])["rows"][0]["result"] == "missed"
+
+
+def test_a_coral_s_trunk_and_rooting_base_are_graded_as_one():
+    e = square(10, 10, 4)
+    assert cp.grade({"stem": e}, {"base": e}, cp.GROUP_BY_CODE["corals"])["matched"] == 1
+
+
+def test_a_check_photo_never_asks_for_a_part_its_own_group_has_no_button_for():
+    e = {"base": square(5, 5, 2), "other_hymenium": square(14, 14, 3)}    # a Lentinellus
+    gilled, general = cp.GROUP_BY_CODE["gilled"], cp.GROUP_BY_CODE["general"]
+    got = cp.grade({"base": e["base"]}, e, gilled)
+    assert [r["part"] for r in got["rows"]] == ["base"] and got["matched"] == got["total"] == 1
+    # The photo's own group decides, not the buttons a person switched to.
+    assert cp.grade({"base": e["base"]}, e, general, own=gilled)["total"] == 1
+    assert cp.grade({"base": e["base"]}, {**e, "ring": e["base"]},
+                    cp.GROUP_BY_CODE["cups"], own=gilled)["total"] == 2
+
+
+def test_the_guess_line_lists_no_maze_beside_pores_and_never_a_missing_cut_face():
+    k = cp.CODES
+
+    def missing(name, part):
+        labels = np.array([k[part], 0, 0, 0], np.int8)
+        pool = cp.Pool("boletes", [cp.PoolPhoto("inat:1", "1", name, 1, (2, 2), labels,
+                                                np.full(4, 0.6, np.float16), 0.6, False)], {})
+        return pool.guess("inat:1")["not_found"]
+    assert missing("Trametes versicolor", "pores") == ["cap", "stem", "base"]
+    assert missing("Boletus edulis", "cap") == ["pores", "stem", "ring"]
+
+
+def test_a_photo_finished_with_nothing_marked_is_not_a_known_answer(tmp_path):
+    (tmp_path / "answers.json").write_text(json.dumps({"sets": {"boletes": {
+        "inat:1": {"clicks": {}, "note": "need more context to annotate"},
+        "inat:2": {"clicks": {"cap": [[0.5, 0.5]]}}}}}))
+    assert set(cp.read_answers(tmp_path)["boletes"]) == {"inat:2"}

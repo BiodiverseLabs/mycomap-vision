@@ -65,7 +65,7 @@ PARTS: tuple[tuple[str, str, str], ...] = (
     ("subgleba", "Sterile base", "#a16207"),
     ("fungus", "Not sure", "#a8a29e"),
     ("hymenium", "Spore surface (which kind unsure)", "#8da0c8"),
-    ("section", "Cut open", "#f2a65a"),
+    ("section", "Cut open", "#38bdf8"),        # sky blue: beside a bolete's orange Cap
 )
 LABELS = {code: label for code, label, _ in PARTS}
 COLOURS = {code: colour for code, _, colour in PARTS}
@@ -120,6 +120,8 @@ class PartGroup:
     label: str
     buttons: tuple[GroupButton, ...]
     genera: tuple[str, ...] = ()
+    # Two buttons whose parts run into each other here, so a check photo takes either.
+    either: tuple[str, ...] = ()
 
     @property
     def parts(self) -> tuple[str, ...]:
@@ -135,9 +137,10 @@ class PartGroup:
 NOT_SURE = GroupButton("fungus", "Not sure", "Clearly fungus, but you can't tell which part")
 
 
-def _group(code: str, label: str, rows: tuple, genera: str = "") -> PartGroup:
+def _group(code: str, label: str, rows: tuple, genera: str = "",
+           either: tuple[str, ...] = ()) -> PartGroup:
     return PartGroup(code, label, tuple(GroupButton(*r) for r in rows) + (NOT_SURE,),
-                     tuple(g.strip() for g in genera.split(",") if g.strip()))
+                     tuple(g.strip() for g in genera.split(",") if g.strip()), either)
 
 
 GENERAL = "general"
@@ -158,16 +161,25 @@ GROUPS: tuple[PartGroup, ...] = (
         ("cap", "Cap", "Top surface"),
         ("pores", "Pores", "Sponge-like underside: the tube mouths"),
         ("stem", "Stem", "Whole stem, including any net pattern"),
-        ("ring", "Ring", "Ring or veil, as on many Suillus")),
+        ("ring", "Ring", "Ring or veil, as on many Suillus"),
+        # Added after the draft (Steve, 2026-12-21), with the polypores' and corals' below:
+        # parts his own marks on photo sets 2 and 3 use.
+        ("section", "Cut open", "The whole cut face of a sliced mushroom, cap and stem")),
         "Boletus, Suillus, Leccinum, Tylopilus, Xerocomellus, Retiboletus, Strobilomyces, "
         "Gyroporus, Butyriboletus, Imleria, Aureoboletus, Baorangia"),
     _group("polypores", "Polypores and brackets", (
         ("cap", "Upper surface", "Top of the shelf or cap"),
-        ("pores", "Pore surface", "Underside with pores"),
-        ("stem", "Stalk", "Stalk, when there is one")),
+        ("pores", "Pore surface", "Underside with round pores"),
+        ("other_hymenium", "Maze or teeth", "Underside with a maze, slots, gill-like plates or "
+                                            "teeth instead of round pores"),
+        ("stem", "Stalk", "Stalk, when there is one"),
+        ("base", "Attachment", "Where it joins the wood")),
         "Trametes, Ganoderma, Fomitopsis, Fomes, Laetiporus, Grifola, Cerioporus, Polyporus, "
         "Trichaptum, Daedaleopsis, Phellinus, Inonotus, Bjerkandera, Pycnoporus, Lenzites, "
-        "Gloeophyllum, Trametopsis"),
+        "Gloeophyllum, Trametopsis",
+        # Trichaptum's pores split into teeth and Daedaleopsis's into a maze: Steve's marks
+        # name such undersides both ways, some photos with both.
+        either=("pores", "other_hymenium")),
     _group("chanterelles", "Chanterelles", (
         ("cap", "Cap", "Top surface"),
         ("other_hymenium", "Ridges", "Blunt, forked false gills running down the stem"),
@@ -225,8 +237,10 @@ GROUPS: tuple[PartGroup, ...] = (
         "Auricularia, Exidia, Tremella, Dacrymyces, Pseudohydnum, Dacryopinax"),
     _group("corals", "Coral fungi", (
         ("other_hymenium", "Branches", "Branches and tips"),
-        ("stem", "Trunk", "The shared base the branches rise from")),
-        "Ramaria, Clavulina, Clavaria, Clavulinopsis, Artomyces, Calocera"),
+        ("stem", "Trunk", "The thick shared stalk the branches rise from"),
+        ("base", "Rooting base", "The very bottom, where it sits in the ground or wood")),
+        "Ramaria, Clavulina, Clavaria, Clavulinopsis, Artomyces, Calocera",
+        either=("stem", "base")),           # one runs into the other
     _group("crusts", "Crusts and parchments", (
         ("other_hymenium", "Spore-bearing surface", "The smooth, wrinkled or warty face"),
         ("cap", "Upper surface", "Top of the shelf, when it curls out as on Stereum")),
@@ -648,22 +662,41 @@ def _sort_key(part: str) -> tuple[int, str]:
     return (order.index(part) if part in order else len(order), part)
 
 
+def _asked(expert: dict[str, np.ndarray], own: "PartGroup | None"
+           ) -> list[tuple[str, np.ndarray, set[str]]]:
+    """What a check photo asks for: (part, expert mask, the parts that meet it) per row."""
+    marks = {p: expert[p] for p in sorted(expert, key=_sort_key) if expert[p].any()}
+    if own is None:
+        return [(p, e, {p}) for p, e in marks.items()]
+    marks = {p: e for p, e in marks.items() if any(p in ancestors(b) for b in own.parts)}
+    both = [p for p in marks if p in own.either]
+    out = []
+    for p, e in marks.items():
+        if p not in both:
+            out.append((p, e, {p}))
+        elif p == both[0]:
+            largest = max(both, key=lambda q: int(marks[q].sum()))
+            out.append((largest, np.logical_or.reduce([marks[q] for q in both]),
+                        set(own.either)))
+    return out
+
+
 def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray],
-          group: "PartGroup | None" = None) -> dict:
+          group: "PartGroup | None" = None, own: "PartGroup | None" = None) -> dict:
     """Each part the expert colored, Matched / Partly / Missed against the person's colors.
     A part is met by the same part or one under it (gills meet an expert's "spore surface,
     unsure which"). Matched: overlap over union 0.5 or more. Partly: 0.2 or more, or 30% of
     the expert's part covered. `instead`: the other part the person colored over most of it.
-    With a group, parts are named by its buttons (a cup's cap is "Outer surface")."""
+    With a group, parts are named by its buttons (a cup's cap is "Outer surface").
+    `own` is the group of the photo's genus (default: group), which sets what is asked: parts
+    it takes as either (a bracket's pores and maze) are graded as one, named for the larger
+    expert mark, and an expert part it has no button for is left out."""
     name = group.label_of if group else (lambda p: LABELS.get(p, p))
     rows, points = [], 0.0
-    for part in sorted(expert, key=_sort_key):
-        e = expert[part]
-        if not e.any():
-            continue
+    for part, e, meets in _asked(expert, own or group):
         u = np.zeros_like(e)
         for p, m in user.items():
-            if part in ancestors(p):
+            if meets & set(ancestors(p)):
                 u |= m
         inter, union = int((u & e).sum()), int((u | e).sum())
         iou = inter / union if union else 0.0
@@ -674,7 +707,7 @@ def grade(user: dict[str, np.ndarray], expert: dict[str, np.ndarray],
         if result != "matched":
             best = 0
             for p, m in user.items():
-                if part in ancestors(p):
+                if meets & set(ancestors(p)):
                     continue
                 o = int((m & e).sum())
                 if o > best and o >= PARTLY_COVER * e.sum():
@@ -825,9 +858,12 @@ class Pool:
                           "label": FUNGUS_UNSURE if part == "fungus" else group.label_of(part),
                           "patches": int(on.sum()), "sure": round(float(conf[on].mean()) * 100)})
         # A part is "not found" only when Vision found neither it nor a part above it (short of
-        # "fungus"): with spore surface found, a jelly's spore-bearing face isn't missing.
+        # "fungus"): with spore surface found, a jelly's spore-bearing face isn't missing, nor
+        # a bracket's maze with pores found. "Cut open" is about the photo, so never missing.
         seen = {f["part"] for f in found} - {"fungus"}
-        missing = [c for c in group.parts if c != "fungus"
+        if seen & set(group.either):
+            seen |= set(group.either)
+        missing = [c for c in group.parts if c not in ("fungus", "section")
                    and not seen & set(ancestors(c))]
         return {"grid": [rows, cols], "labels": labels.tolist(),
                 "conf": np.round(conf * 100).astype(int).tolist(), "found": found,
@@ -836,10 +872,14 @@ class Pool:
 
 
 def read_answers(folder: Path) -> dict[str, dict]:
+    """Each set's known answers. A photo Steve finished with nothing marked ("need more
+    context to annotate") has none, so it is never a check photo."""
     f = Path(folder) / ANSWERS_FILE
     if not f.exists():
         return {}
-    return json.loads(f.read_text(encoding="utf-8")).get("sets", {})
+    sets = json.loads(f.read_text(encoding="utf-8")).get("sets", {})
+    return {code: {k: v for k, v in marks.items() if v.get("clicks")}
+            for code, marks in sets.items()}
 
 
 # --- building the pool (mv color-parts build) ------------------------------------------------
