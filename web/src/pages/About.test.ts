@@ -282,3 +282,15 @@ test("the daily chart draws the last 30 days and the table keeps every day", () 
   const table = html.match(/data-testid="table-daily"[^]*?<\/table>/)?.[0] ?? "";
   assert.equal((table.match(/<tr>/g) ?? []).length, 41, "a header and all 40 days");
 });
+
+test("the feedback loop is told once, with the DNA section and before the provisional names", () => {
+  const html = page();
+  assert.equal((html.match(/data-testid="card-feedback-loop"/g) ?? []).length, 1);
+  const at = ["section-dna", "card-feedback-loop", "section-provisional"].map((id) => html.indexOf(`data-testid="${id}"`));
+  assert.ok(at.every((i) => i >= 0));
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  const said = text(html);
+  assert.match(said, /Continuously improving, graded by DNA/);
+  assert.match(said, /Every new DNA-validated record is added to what it knows, and its answers are checked against the DNA\. Each week we review what it got right and wrong and adjust it when the evidence supports a change\./);
+  assert.doesNotMatch(said, /self-improv/i);
+});

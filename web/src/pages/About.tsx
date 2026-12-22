@@ -317,6 +317,17 @@ function DnaNotVotes({ s }: { s?: Stats }) {
           )}
         </Card>
       </div>
+      <div className="mt-8" data-testid="card-feedback-loop">
+        <Card>
+          <H3 className="flex items-center gap-2"><RefreshCw className="h-[18px] w-[18px] shrink-0 text-[#4f7a16]" aria-hidden />Continuously improving, graded by DNA</H3>
+          <p className="mt-2 text-[15px] leading-relaxed">
+            One cool aspect of MycoMap Vision is its built-in feedback loop. Every new DNA-validated
+            record is added to what it knows, and its answers are checked against the DNA. Each week
+            we review what it got right and wrong and adjust it when the evidence supports a change.
+            The more the community collects and sequences, the better it gets.
+          </p>
+        </Card>
+      </div>
     </Wrap>
   );
 }
