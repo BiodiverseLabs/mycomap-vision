@@ -1054,6 +1054,8 @@ export interface RecoveredCrop {
   proposed?: [number, number, number, number];
   area: number;
   decision?: "include" | "reject" | null;
+  /** Shows only the slip's printed logo: left out of Vision unless a reviewer includes it. */
+  logo?: boolean;
 }
 
 /** A photo a person excluded as a field slip, with the crops the detector proposes. */
