@@ -3085,10 +3085,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             report["daily_scores"] = score_daily_scores_tonight()
         return report
 
-    def daily_answers(db: sqlite3.Connection, models: list, recs: list[dict]) -> dict:
-        """Each model's first answers about tonight's records (daily_scores.Answer), as
-        {model id: {record key: answer}}: the cohort model's and, paired with it, v1's, from
-        the SAME photos of each record with the SAME records hidden from every reference.
+    def daily_answers(db: sqlite3.Connection, models: list, recs: list[dict],
+                      saved: list[dict] = ()):
+        """Each model's first answers about tonight's records (daily_scores.AnswerParts), in
+        parts of {model id: {record key: answer}}, SAVE_EVERY records each: the cohort model's
+        and, paired with it, v1's, from the SAME photos of each record with the SAME records
+        hidden from every reference. `saved`: records a run cut short already answered,
+        hidden as tonight's are (with their twins) and not answered again.
         Measured as v1's How it works numbers are: from the records verified before them, with
         each one's photos and the place and date v1's runs score with (evaluate.context_of on
         evaluate.load_records' record: .org's coordinates, never shown).
@@ -3124,6 +3127,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     f"{model.model}'s index has no twin table (twins.npz in the served release, "
                     "or MV_TWINS): a record's cross-post twin can't be hidden")
             idents[model.id] = ident
+        asked = {str(r["observation_id"]) for r in recs}
+        recs = [*recs, *(r for r in saved if str(r["observation_id"]) not in asked)]
         keys = [str(r["observation_id"]) for r in recs]
         # Per model: each record's own columns, and what left_out hides for it.
         own: dict = {m.id: {} for m in models}
@@ -3152,8 +3157,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             common = [p for p in lists[0] if all(p in other for other in lists[1:])]
             if common:
                 shared[key] = common
-        if not shared:
-            return {m.id: {} for m in models}
+        if not asked & set(shared):
+            return
         # Each model's reference records with their place and date, and tonight's records.
         loaded_by: dict = {}
         tonight: dict = {}
@@ -3189,7 +3194,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         hidden_records |= same_found                    # from every model's reference alike
         hidden_sha = daily_scores.records_sha(hidden_records)
         hidden_list = np.asarray(sorted(hidden_records), dtype=str)
-        out: dict = {}
+        ready: dict = {}                                # per model, what every answer needs
         for model in models:
             ident = idents[model.id]
             col_obs = ident.col_record.obs[ident.col_record.rec].astype(str)
@@ -3205,9 +3210,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             prior = placeprior.PlaceBoost(setting=ident.model.prior.setting_name)
             prior.fit(reference, ident.index.species)
             del reference
-            release, state = release_now(), answers_version(model.backbone, model.method, view)
+            ready[model.id] = (hide, prior, release_now(),
+                               answers_version(model.backbone, model.method, view))
+        del loaded_by, tonight, cands, loaded           # not held for the hours this takes
+
+        def answers(model, part: list) -> dict:
+            ident = idents[model.id]
+            hide, prior, release, state = ready[model.id]
             got: dict = {}
-            for key, photos in shared.items():
+            for key in part:
+                photos = shared[key]
                 ctx = contexts.get(key)
                 if ctx is None:
                     continue                # not one of the records v1's runs would load
@@ -3239,8 +3251,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                             "reference_state": state,
                             "photos_sha": daily_scores.photo_sha(photos[:MAX_PHOTOS]),
                             "hidden_sha": hidden_sha, **counts[key]}
-            out[model.id] = got
-        return out
+            return got
+
+        todo = [k for k in shared if k in asked]
+        for i in range(0, len(todo), daily_scores.SAVE_EVERY):
+            part = todo[i:i + daily_scores.SAVE_EVERY]
+            yield {m.id: answers(m, part) for m in models}
 
     def score_daily_scores_tonight(answer=None) -> dict:
         """Scores since each declared model's training cut (daily_scores.score_pending), once
@@ -3266,19 +3282,15 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 if missing:
                     out[m.id] = {"waiting": f"not served here: {', '.join(missing)}"}
                     continue
-                cache: dict = {}
 
-                def paired_answer(model, recs, pair=pair, cache=cache):
-                    # One plan for the pair, asked for by each model with the same records.
-                    keys = tuple(str(r["observation_id"]) for r in recs)
-                    if cache.get("keys") != keys:
-                        cache.clear()
-                        cache.update(keys=keys, got=daily_answers(own, pair, recs))
-                    return cache["got"].get(model.id, {})
+                def parts(models, recs, saved):
+                    return daily_answers(own, models, recs, saved)
                 try:
                     out.update(daily_scores.score_pending(
-                        early_store.conn, own, [m], answer or paired_answer, held,
-                        lock=early_store.lock, companion=comp, code=config.code_version()))
+                        early_store.conn, own, [m], answer, held, lock=early_store.lock,
+                        companion=comp, code=config.code_version(),
+                        answer_parts=None if answer else parts,
+                        note=lambda s: note(f"[nightly] {s}")))
                 except (daily_scores.PlaceRefused, daily_scores.TwinsRefused) as e:
                     out[m.id] = {"refused": str(e)}
             note(f"[nightly] scores since training: {out}")
