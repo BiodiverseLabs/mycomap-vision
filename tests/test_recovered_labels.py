@@ -160,7 +160,7 @@ def test_tiles_sort_riskiest_first_filter_by_tranche_and_say_when_a_photo_is_bac
     assert [t["photo_key"] for t in rl.tiles(items, "medium")] == ["inat:2"]
     t = rl.tiles(items, slips=slips)[0]
     assert t["crops"][0] == {"n": 1, "box": [100, 100, 300, 300], "proposed": [100, 100, 300, 300],
-                             "area": 0.05, "decision": None}
+                             "logo": False, "area": 0.05, "decision": None}
     assert t["still_excluded"] is True
     assert {c["code"]: c["open"] for c in rl.tranche_counts(items)} == {
         "high": 1, "medium": 1, "low": 0, "rule": 0}

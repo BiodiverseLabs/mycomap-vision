@@ -3258,7 +3258,7 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--known", required=True, help="the logo list so far (it is kept whole)")
     q.add_argument("--backbone", required=True, help="the served model's name")
     q.add_argument("--embeddings", required=True, help="that model's folder of shards")
-    q.add_argument("--threshold", type=float, default=0.50)
+    q.add_argument("--threshold", type=float, default=0.55)
     q.add_argument("--out", required=True)
     q = fsub.add_parser("slip-crops",
                         help="(a GPU machine) the specimen detector on photos people left out as "

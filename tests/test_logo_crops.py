@@ -134,6 +134,17 @@ def test_new_logo_crops_are_found_from_the_known_ones_and_specimens_are_not(tmp_
     assert [json.loads(r["n"]) for r in logo_crops.read_list(tmp_path / "out.tsv")] == [1] * 8
 
 
+def test_a_specimen_that_matches_one_known_logo_by_chance_is_not_listed(tmp_path):
+    c = crop_manifest(tmp_path)
+    ids, vecs = logo_crops.crop_vectors(c, "m", tmp_path)
+    logos = {embed.crop_vector_id(i, 1) for i in range(1, 6)}
+    odd = embed.crop_vector_id(9, 1)                       # a specimen wrongly on the known list
+    twin = embed.crop_vector_id(10, 1)
+    vecs[ids == twin] = vecs[ids == odd]
+    got = logo_crops.matches(ids, vecs, logos | {odd})
+    assert got[twin] < 0.5 and got[embed.crop_vector_id(8, 1)] > 0.7
+
+
 def test_too_few_known_logos_with_this_models_fingerprint_refuses(tmp_path):
     with pytest.raises(ValueError, match="known logo crops"):
         logo_crops.find(crop_manifest(tmp_path), "m", tmp_path, known(2))

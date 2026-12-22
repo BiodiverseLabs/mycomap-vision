@@ -1,14 +1,17 @@
 """Find the Recovered labels crops that show nothing but a field slip's printed logo.
 
 The specimen detector (slipcrop.py) takes the mushroom printed on many field slips for a
-specimen. Pictures of one printed logo have nearly the same fingerprint whatever the record, and
-no specimen crop comes near them. Measured on 22 Dec 2026 with v2: logo crops checked by eye
-matched another one at 0.65 or more, 264 checked crops with a specimen at 0.36 or less, and all 98
-crops drawn at random at 0.50 or more were logos, of three designs.
+specimen. Pictures of one printed logo have nearly the same fingerprint whatever the record, so a
+logo crop agrees with MANY known ones; a specimen on a slip can match one or two by chance. Hence
+AGREE: the score is the match with the fifth-closest known logo crop, not the closest. Measured on
+22 Dec 2026 with v2 against 1,279 known: of the crops not yet known that could be looked at, all 14
+scoring 0.50 or more were logos and the first with a specimen scored 0.48, while by the CLOSEST
+match alone specimens reached 0.55.
 
 `mv feedback logo-crops` lists every crop at or above THRESHOLD, starting from a list already
 known; `mv feedback seed --logo-crops` marks them (recovered_labels.seed_logo_crops). Run it after
-each batch of new crops is embedded. It reads only: no photo, model or decision is touched."""
+each batch of new crops is embedded. A design it has not seen needs AGREE crops added to the known
+list by a person first. It reads only: no photo, model or decision is touched."""
 
 from __future__ import annotations
 
@@ -22,8 +25,8 @@ import numpy as np
 from .embed import crop_vector_id
 from .recovered_labels import LOGO_COLUMNS
 
-THRESHOLD = 0.50
-MIN_KNOWN = 5           # known logo crops with a fingerprint, or the search refuses
+AGREE = 5               # known logo crops a new one must agree with
+THRESHOLD = 0.55
 
 
 def crop_vectors(conn: sqlite3.Connection, backbone: str, root: Path
@@ -45,16 +48,16 @@ def crop_vectors(conn: sqlite3.Connection, backbone: str, root: Path
 
 
 def matches(ids: np.ndarray, vecs: np.ndarray, known: set[int]) -> dict[int, float]:
-    """Each crop's best cosine match to a KNOWN logo crop other than itself."""
+    """Each crop's cosine match with its AGREE-th closest KNOWN logo crop, itself left out."""
     at = np.flatnonzero(np.isin(ids, list(known)))
-    if len(at) < MIN_KNOWN:
+    if len(at) < AGREE:
         raise ValueError(f"only {len(at)} known logo crops have a fingerprint of this model "
-                         f"(at least {MIN_KNOWN} are needed)")
+                         f"(at least {AGREE} are needed)")
     best = np.empty(len(ids), np.float32)
     for a in range(0, len(ids), 4096):
         s = vecs[a:a + 4096] @ vecs[at].T
         s[ids[a:a + 4096, None] == ids[at][None, :]] = -1.0
-        best[a:a + 4096] = s.max(1)
+        best[a:a + 4096] = np.partition(s, -AGREE, axis=1)[:, -AGREE]
     return dict(zip(ids.tolist(), best.tolist()))
 
 
