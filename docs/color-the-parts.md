@@ -53,7 +53,8 @@ the design mockup (canvas artifact `8bc44095`, `project/Main.dc.html`) and the r
 ## Part buttons by group
 
 From Steve's draft "Mushroom parts by group: draft for Vision's part detector" (Claude Docs
-`999f4449`, 2026-12-18), built as written; its open questions are still open (below).
+`999f4449`, 2026-12-18), with four buttons added on 2026-12-21 (below); its open questions
+are still open (also below).
 
 - **15 groups and General**, each with its own buttons plus Not sure: gilled, boletes,
   polypores and brackets, chanterelles, tooth fungi, puffballs, earthballs, earthstars, bird's
@@ -84,6 +85,26 @@ From Steve's draft "Mushroom parts by group: draft for Vision's part detector" (
 - **Check results** name parts by the group's buttons, and a tip for a part the group calls by
   its own word is that button's "What to color" (a cup's cap gets "The outside of the cup.",
   not the gilled tip about stopping where the gills begin).
+
+**Buttons added after the draft (Steve, 2026-12-21).** 16 of his check photos in sets 2 and 3
+use a part the draft gave their group no button for, so nobody could have matched it:
+
+| Group | Button | Stored as | His marks |
+|---|---|---|---|
+| Boletes | Cut open | `section` | 1 sliced *Baorangia* |
+| Polypores | Maze or teeth | `other_hymenium` | *Daedaleopsis*, *Trichaptum*, *Trametopsis*, *Bjerkandera*, one *Ganoderma* |
+| Polypores | Attachment | `base` | *Bjerkandera*, *Trametopsis* |
+| Corals | Rooting base | `base` | *Clavulina*, *Ramaria* |
+
+- **Either will do** (`PartGroup.either`). Pores split into teeth (*Trichaptum*) or a maze
+  (*Daedaleopsis*), and his marks name such undersides both ways, two photos with both. So on a
+  polypore's check photo Pore surface and Maze or teeth are graded as one part, met by either
+  button; likewise a coral's Trunk and Rooting base. What the person chose is what is saved.
+- **A check photo never asks for a part its own group has no button for** (one *Lentinellus*
+  whose gills are marked Other spore surface). The photo's genus decides, not the buttons a
+  person switched to. With nothing left to ask, it is saved as an ordinary photo.
+- **A photo finished with nothing marked is not a check photo** (two in set 2, "need more
+  context").
 
 Open in the draft: whether the spore surfaces and the sterile faces get numbers of their own,
 where Sterile base sits, how many marks a group needs before its finer parts train alone,
