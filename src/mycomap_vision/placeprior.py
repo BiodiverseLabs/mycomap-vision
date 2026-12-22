@@ -355,6 +355,14 @@ class NearestMeanPlace:
         out sends no place or date, since that record is part of the prior)."""
         return self.base.leave_out(per_photo, photo_sims, query, hidden)
 
+    def leave_out_plan(self, hidden):
+        """The base method's plan for many finds sharing one hidden set (methods.LeaveOutPlan)."""
+        return self.base.leave_out_plan(hidden)
+
+    def leave_out_apply(self, per_photo, photo_sims, query, plan):
+        """leave_out for one find from that plan: photos only, as leave_out is."""
+        return self.base.leave_out_apply(per_photo, photo_sims, query, plan)
+
     def species_scores(self, query: np.ndarray, context: Context | None = None) -> np.ndarray:
         scores = self.base.species_scores(query)
         shift = self.place_shift(context)
