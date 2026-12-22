@@ -43,9 +43,9 @@ the design mockup (canvas artifact `8bc44095`, `project/Main.dc.html`) and the r
 - **Photo sets.** Four, picked in the "Photo sets" card: gilled (`sae-parts`), boletes and
   polypores (`sae-parts2`), crusts, teeth and corals (`sae-parts3`), and cups, morels,
   puffballs, jelly and more (`sae-parts4`, Steve's set 4: 300 photos with features, none
-  marked yet, so no check photos). A set opens where its pool file exists. Sets 2 and 3 have
-  features for their 60 check photos only, so built today they would offer nothing but
-  check photos: they wait for features on more photos.
+  marked yet, so no check photos). A set opens where its pool file exists. Sets 2 and 3
+  have 300 photos with features each: Steve's 60, and 240 added on 2026-12-22 (24 per
+  species, one per record, never another photo of a record he marked).
 - **Queues.** "Your own observations" (photos in the set whose iNat or MO owner is one of the
   person's linked accounts, read from mycomap.org as Your collections does), then "Photos
   Vision is least sure about" (lowest mean confidence over the patches it calls fungus).
