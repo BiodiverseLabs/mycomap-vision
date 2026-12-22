@@ -628,7 +628,7 @@ function VisionToFeatures() {
           <p className="text-sm leading-snug">Pairs Vision mixes up go to the front of the coloring queue.</p>
         </Card>
         <Card>
-          <Pill tone="plain">Draft</Pill>
+          <Pill tone="green">Live for staff</Pill>
           <H3 className="mt-2.5">The genus picks the buttons</H3>
           <Small className="mt-2 mb-1.5">Gilled mushroom</Small>
           <div className="flex flex-wrap gap-1.5">{["Cap", "Gills", "Stem", "Ring", "Base / volva"].map((n) => <Swatch key={n} name={n} />)}</div>
@@ -653,7 +653,7 @@ function VisionToFeatures() {
 /* ------------------------------------------------------------------ rounds */
 
 const ROUND_STEPS = [
-  { icon: <Paintbrush className="h-[18px] w-[18px]" />, title: "People color the features", text: "on a coloring page, in design" },
+  { icon: <Paintbrush className="h-[18px] w-[18px]" />, title: "People color the features", text: "on a coloring page, staff only for now" },
   { icon: <ListChecks className="h-[18px] w-[18px]" />, title: "Check photos", text: "known answers score each person" },
   { icon: <Camera className="h-[18px] w-[18px]" />, title: "A round fills", text: "for example, 1,000 photos" },
   { icon: <RefreshCw className="h-[18px] w-[18px]" />, title: "The Features model learns", text: "retrained on the new colors" },
@@ -727,9 +727,9 @@ const TREE: [string, number][] = [
 function Status() {
   return (
     <Wrap band id="status" testId="section-status">
-      <Kicker>Where it stands · 18 Dec 2026</Kicker>
+      <Kicker>Where it stands · 21 Dec 2026</Kicker>
       <H2>Status</H2>
-      <Sub>Collection recommendations are live in the app. The Features work is not built into the Vision site yet.</Sub>
+      <Sub>Collection recommendations are live in the app. The coloring page is on the Vision site for staff; what the Features model learns does not feed Vision yet.</Sub>
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <H3>How often the Features model gets each feature right</H3>
@@ -740,14 +740,17 @@ function Status() {
         </Card>
         <Card>
           <H3>Photos marked: 180</H3>
-          <Small className="mb-3">By group of fungi.</Small>
+          <Small className="mb-3">By group of fungi, as of 18 Dec.</Small>
           <Bars labelWidth={150} testId="bars-marked" rows={MARKED.map(([label, v]) => ({
             label, frac: v / 60, text: String(v), color: C.s1, title: `${label}: ${v} photos` }))} />
         </Card>
         <Card>
-          <div className="mb-1 flex flex-wrap items-center gap-2"><H3 className="!mb-0">Do Russula that look alike share DNA?</H3><Pill tone="brown">In progress</Pill></div>
-          <p className="mt-2 text-sm leading-snug">The first test of Vision against the DNA tree: 28,460 photos of 322
-            Russula species, compared with 7,825 DNA barcodes.</p>
+          <div className="mb-1 flex flex-wrap items-center gap-2"><H3 className="!mb-0">Do species that look alike share DNA?</H3><Pill tone="green">First results</Pill></div>
+          <p className="mt-2 text-sm leading-snug"><Ink>Yes, to a degree.</Ink> We compared photos and DNA barcodes for
+            322 <Sci>Russula</Sci> and 211 <Sci>Amanita</Sci> species, using image models never trained on our names. For
+            23–37% of species, the one that looks most alike is also one of its three nearest in DNA. Chance would give about 1%.</p>
+          <Cap>The link is moderate (correlation 0.31–0.39), and weak among the closest <Sci>Amanita</Sci> relatives.
+            A check on 15,726 collections, not a published result.</Cap>
         </Card>
         <Card>
           <H3>How big is the DNA tree?</H3>
