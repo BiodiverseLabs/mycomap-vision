@@ -3210,13 +3210,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             prior = placeprior.PlaceBoost(setting=ident.model.prior.setting_name)
             prior.fit(reference, ident.index.species)
             del reference
-            ready[model.id] = (hide, prior, release_now(),
+            # The same records are hidden from every answer: one plan for them all. Building
+            # it again for each was 90% of the time (30 hours for 5,000 records, 2026-12-22),
+            # and it is built here, not on the model queue, so nobody's photos wait for it.
+            plan = ident.model.leave_out_plan(hide) if len(hide) else None
+            ready[model.id] = (hide, plan, prior, release_now(),
                                answers_version(model.backbone, model.method, view))
         del loaded_by, tonight, cands, loaded           # not held for the hours this takes
 
         def answers(model, part: list) -> dict:
             ident = idents[model.id]
-            hide, prior, release, state = ready[model.id]
+            hide, plan, prior, release, state = ready[model.id]
             got: dict = {}
             for key in part:
                 photos = shared[key]
@@ -3231,10 +3235,11 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 vecs = ident.reference_vectors(cols)
                 deep: list = []
 
-                def finish(v, sims, shift=shift, deep=deep, ident=ident, hide=hide):
+                def finish(v, sims, shift=shift, deep=deep, ident=ident, hide=hide, plan=plan):
                     return ident.identify_vectors(v, early_answers.DEPTH, context=None, sims=sims,
                                                   photo_lookup=photo_lookup, gate=None,
-                                                  hidden=hide, deep=deep, place_shift=shift)
+                                                  hidden=hide, hidden_plan=plan, deep=deep,
+                                                  place_shift=shift)
                 result = model_queue.run(workqueue.Job(
                     key=id(ident), photos=0, embed=lambda vecs=vecs: vecs,
                     search=ident.nearest.photo_sims, finish=finish, interactive=False,

@@ -416,7 +416,7 @@ class Identifier:
                          hidden: np.ndarray | None = None,
                          types: list[dict | None] | None = None, include=(),
                          deep: list | None = None,
-                         place_shift: np.ndarray | None = None) -> dict:
+                         place_shift: np.ndarray | None = None, hidden_plan=None) -> dict:
         """identify_vectors_ungated, behind the fungus gate (fungusgate.py) when `gate`
         holds a verdict per photo. A photo judged not a fungus is left out of the answer
         (a duck among mushroom photos doesn't sink the find); when every photo is, there
@@ -439,11 +439,11 @@ class Identifier:
 
         `place_shift`: the place and date's shift, made by a place prior fitted WITHOUT the
         `hidden` records (daily_scores.py), for a method with one (place_shift); identify_
-        vectors_ungated."""
+        vectors_ungated. `hidden_plan`: as there."""
         kw = dict(top_k=top_k, n_specimens=n_specimens, context=context,
                   photo_lookup=photo_lookup, may_show=may_show,
                   n_photo_specimens=n_photo_specimens, higher_ranks=higher_ranks,
-                  hidden=hidden, deep=deep, place_shift=place_shift)
+                  hidden=hidden, deep=deep, place_shift=place_shift, hidden_plan=hidden_plan)
         if types is not None and len(types) != len(query):
             raise ValueError(f"{len(types)} photo-type tags for {len(query)} photos")
         if gate is None and types is None:
@@ -526,6 +526,12 @@ class Identifier:
             "photo_request": None,
         }
 
+    def _without(self, per_photo, sims, query, hidden, plan) -> np.ndarray:
+        """The photos' scores without the `hidden` columns, from their plan when given."""
+        if plan is not None:
+            return self.model.leave_out_apply(per_photo, sims, query, plan)
+        return self.model.leave_out(per_photo, sims, query, hidden)
+
     def identify_vectors_ungated(self, query: np.ndarray, top_k: int = 5,
                                  n_specimens: int = 6, context=None,
                                  photo_lookup: Callable[[list[int]], dict[int, PhotoInfo]] | None = None,
@@ -534,7 +540,8 @@ class Identifier:
                                  sims: np.ndarray | None = None,
                                  hidden: np.ndarray | None = None,
                                  deep: list | None = None,
-                                 place_shift: np.ndarray | None = None) -> dict:
+                                 place_shift: np.ndarray | None = None,
+                                 hidden_plan=None) -> dict:
         """Query photo vectors (already normalised) -> ranks, specimens, hints.
         `context` (place and date) is used by methods with a range-and-season score.
         `higher_ranks` adds order, class and phylum (higher.py) to the combined and
@@ -546,7 +553,9 @@ class Identifier:
         context): the place and date's shift from a place prior fitted without the hidden
         records, so a left-out record can be answered with its place and date (the prior
         the served method holds counts that record); refused for a method with no place
-        shift.
+        shift. `hidden_plan`: the model's leave_out_plan(hidden), built once by a caller with
+        many finds to answer from the same `hidden`; the answer is the same without it, only
+        slower (the plan is then built again for every find).
 
         The main answer uses all the photos together. `per_photo` gives what the same
         model says from each photo on its own, so a person can see which photo pulled
@@ -581,7 +590,7 @@ class Identifier:
             # them, exactly nearest + species average.
             per_photo = self.model.per_photo_scores(unmasked if leaving_out else sims, query)
             if leaving_out:
-                per_photo = self.model.leave_out(per_photo, unmasked, query, hidden)
+                per_photo = self._without(per_photo, unmasked, query, hidden, hidden_plan)
             photo_only = per_photo.mean(axis=0)
             shift = (place_shift if place_shift is not None
                      else self.model.place_shift(context))
@@ -594,7 +603,7 @@ class Identifier:
             # mean of each photo's own, exactly as species_scores gives it.
             per_photo = self.model.per_photo_scores(unmasked if leaving_out else sims, query)
             if leaving_out:
-                per_photo = self.model.leave_out(per_photo, unmasked, query, hidden)
+                per_photo = self._without(per_photo, unmasked, query, hidden, hidden_plan)
             scores = per_photo.mean(axis=0)
         else:
             scores = self._species_scores(query, context)

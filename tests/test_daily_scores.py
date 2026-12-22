@@ -1483,3 +1483,52 @@ def test_a_night_cut_short_ends_with_the_rows_of_one_whole_run(conn, tmp_path, m
     assert score()["v2"]["scored"] == 1
     assert kept() == whole
     assert all({"103", "106", "107"} <= hid for hid in calls)
+
+
+def test_the_hidden_records_plan_is_built_once_a_model_and_changes_no_answer(
+        conn, tmp_path, monkeypatch):
+    # Built again for every record it was 90% of a night's scoring: 30 hours for 5,000 records.
+    from mycomap_vision import methods
+    from mycomap_vision.identify import Identifier
+    client = paired_site(conn, tmp_path, monkeypatch, groups={"107": 0, "103": 0})
+    monkeypatch.setattr(ds, "SAVE_EVERY", 1)            # two parts, still one plan each
+    es, score = client.app.state.early_store, client.app.state.score_daily_scores
+    built, real_plan, real = [], methods.NearestAndMean.leave_out_plan, Identifier.identify_vectors
+
+    def plan(self, hidden):
+        built.append(len(hidden))
+        return real_plan(self, hidden)
+    monkeypatch.setattr(methods.NearestAndMean, "leave_out_plan", plan)
+
+    def kept():
+        with es.lock:
+            got = rows(es.conn, None)
+            refs = es.conn.execute("select model_id, record_key, refs_json from cut_answer_refs "
+                                   "order by 1, 2").fetchall()
+        return [{k: v for k, v in r.items() if k != "decided_at"} for r in got], refs
+
+    assert score()["v2"]["scored"] == 2
+    assert len(built) == 2 and all(built), "one for v2, one for v1, for two records each"
+    once = kept()
+    es.conn = ea.connect(None)                          # the same night, the plan ignored
+    monkeypatch.setattr(Identifier, "identify_vectors",
+                        lambda self, *a, hidden_plan=None, **kw: real(self, *a, **kw))
+    assert score()["v2"]["scored"] == 2
+    assert len(built) == 2 + 2 + 4
+    assert kept() == once
+
+
+def test_an_answer_with_the_plan_given_is_the_answer_without_it(conn, tmp_path):
+    import numpy as np
+    from mycomap_vision.identify import Identifier
+    app_with_model(conn, tmp_path)
+    place = Identifier(conn, "m1", PLACE, tmp_path / "emb" / "m1", photo_info=False)
+    hidden, own = place.left_out("inat", "106")
+    vecs, shift = place.reference_vectors(own), np.zeros(len(place.index.species))
+    shift[place.index.species.index("B y")] = 0.01
+    for kw in ({}, {"place_shift": shift}):
+        a, b = [], []
+        plain = place.identify_vectors(vecs, 5, hidden=hidden, deep=a, **kw)
+        given = place.identify_vectors(vecs, 5, hidden=hidden, deep=b, **kw,
+                                       hidden_plan=place.model.leave_out_plan(hidden))
+        assert given == plain and a == b
