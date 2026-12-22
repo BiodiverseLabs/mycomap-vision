@@ -1582,13 +1582,56 @@ export interface PartsCheckScore {
 
 export interface PartsMe { photos: number; missed_parts: number; check: PartsCheckScore }
 
+/** The round being colored now, and the finished rounds that have a report. */
+export interface PartsRoundNow { number: number; colored: number; people: number; target: number; reports: number[] }
+
+/** "too few": under 8 photos or 15 marked spots, so the figures say nothing either way. */
+export type PartsVerdict = "better" | "worse" | "same" | "too few";
+
+/** Spots people marked that Vision names right, 0-1, before and after a retrain. */
+export interface PartsScore { photos: number; squares: number; before: number | null; after: number | null; verdict: PartsVerdict }
+
+export interface PartsReportRow extends PartsScore {
+  part: string; label: string; color: string | null;
+  /** Squares the detector calls this part, and the share that are. */
+  called_before?: { squares: number; right: number | null };
+  called_after?: { squares: number; right: number | null };
+  /** The five-way check, over every usable photo of the round. */
+  cross: PartsScore;
+}
+
+export interface PartsReportPicture {
+  photo_key: string; record_key: string; name: string; image: string; observation_url: string | null;
+  grid: [number, number]; spots: number; right_before: number; right_after: number;
+  before: number[]; after: number[];
+}
+
+/** A finished round (color_parts_round.py). */
+export interface PartsReport {
+  set: string; set_label: string; round: number; made_at: string;
+  /** Made from test data: the page says so above everything else. */
+  test: boolean;
+  colored: number; people: number; target: number;
+  trust: { full: number; part: number; none: number };
+  trained: { gold: number; round: number };
+  scored: { gold: number; round: number; cross: number };
+  overall: PartsScore & { cross: PartsScore };
+  parts: PartsReportRow[];
+  other_sets: (PartsScore & { set: string; label: string })[];
+  pictures: PartsReportPicture[];
+  fixes: { part: string; label: string; photos: number }[];
+  you: null | { photos: number; fixes: { part: string; label: string; photos: number }[] };
+  in_use: boolean;
+  next: null | { part: string; label: string; why: "too few" | "lowest"; after?: number; marked_photos: number; scored_photos: number };
+}
+
 export interface PartsState {
   set: string;
   sets: { code: string; label: string; open: boolean; photos: number; check_photos: number }[];
   /** Every part's plain name and colour. */
   parts: PartButton[];
   groups: PartsGroup[];
-  round: { colored: number; people: number; target: number };
+  round: PartsRoundNow;
   queues: Record<PartsQueue, number>;
   me: PartsMe;
   sam: { installed: boolean; loaded: boolean; device: string };
@@ -1622,6 +1665,9 @@ export const colorPartsApi = {
   next: (set: string, queue: PartsQueue) =>
     getJson<{ photo: PartsPhoto | null; reason?: string }>(
       `/api/color-parts/next?set=${encodeURIComponent(set)}&queue=${queue}`),
+  report: (set: string, round?: number) =>
+    getJson<{ set: string; rounds: number[]; now: PartsRoundNow; report: PartsReport | null }>(
+      `/api/color-parts/report?set=${encodeURIComponent(set)}${round == null ? "" : `&round=${round}`}`),
   warm: (photo_key: string) => postJson<{ ready: boolean; seconds: number }>("/api/color-parts/warm", { photo_key }),
   mask: (photo_key: string, clicks: PartClick[]) => postJson<PartsMask>("/api/color-parts/mask", { photo_key, clicks }),
   guess: (photo_key: string, group: string) =>

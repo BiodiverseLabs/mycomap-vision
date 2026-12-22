@@ -110,7 +110,8 @@ ROUTES = [("get", "/api/color-parts/state", None),
           ("post", "/api/color-parts/mask", {"photo_key": "inat:1000", "clicks": [[0.5, 0.5]]}),
           ("post", "/api/color-parts/save", {"photo_key": "inat:1000", "accepted": True}),
           ("post", "/api/color-parts/skip", {"photo_key": "inat:1000"}),
-          ("get", "/api/color-parts/guess?photo_key=inat:1000&group=gilled", None)]
+          ("get", "/api/color-parts/guess?photo_key=inat:1000&group=gilled", None),
+          ("get", "/api/color-parts/report", None)]
 
 
 def call(c, method, path, body):
@@ -276,6 +277,62 @@ def test_about_one_photo_in_ten_is_a_check_photo_graded_after_done(site, monkeyp
     assert r["check"]["rows"][0]["instead"] == "stem" and r["check"]["rows"][0]["tip"]
     assert r["me"]["check"]["score"] == 0.5 and r["me"]["check"]["weight"] == 0.5
 
+
+# --- the round report (color_parts_round.py) ----------------------------------------------------
+
+def put_report(settings, number, until, sha="new", pictures=(), people=None):
+    d = settings.folder / "rounds"
+    d.mkdir(exist_ok=True)
+    (d / f"gilled-{number}.json").write_text(json.dumps({
+        "version": 1, "set": "gilled", "round": number, "until": until, "new": {"name": "x", "sha256": sha},
+        "left_out": {}, "fixes": [{"part": "ring", "label": "Ring", "photos": 2}],
+        "by_person": people or {}, "parts": [],
+        "pictures": [{"photo_key": k, "record_key": "100"} for k in pictures]}))
+
+
+def test_with_no_round_finished_the_report_is_empty_and_says_how_far_this_one_is(site):
+    c, _, _ = site
+    as_user(c, "admin-1")
+    c.post("/api/color-parts/save", json={"photo_key": "inat:1000", "accepted": True})
+    got = c.get("/api/color-parts/report").json()
+    assert got["report"] is None and got["rounds"] == []
+    assert got["now"] == {"number": 1, "colored": 1, "people": 1, "target": cp.ROUND_TARGET, "reports": []}
+    assert c.get("/api/color-parts/report?round=1").status_code == 404
+
+
+def test_a_finished_round_starts_the_next_one_from_zero(site):
+    c, _, settings = site
+    as_user(c, "admin-1")
+    c.post("/api/color-parts/save", json={"photo_key": "inat:1000", "accepted": True})
+    put_report(settings, 1, "2999-01-01T00:00:00Z")
+    r = c.get("/api/color-parts/state").json()["round"]
+    assert (r["number"], r["colored"], r["people"], r["reports"]) == (2, 0, 0, [1])
+    put_report(settings, 1, "2000-01-01T00:00:00Z")           # colored after round 1 ended
+    r = c.get("/api/color-parts/state").json()["round"]
+    assert (r["number"], r["colored"], r["people"]) == (2, 1, 1)
+
+
+def test_the_report_route_gives_the_last_round_the_viewer_s_own_part_and_the_detector_in_use(site, conn):
+    c, _, settings = site
+    as_user(c, "admin-1")
+    me = str(c.get("/api/feedback/me").json().get("sub") or "admin-1")
+    put_report(settings, 1, "2026-01-01T00:00:00Z", sha="abc")          # the pool's own detector
+    put_report(settings, 2, "2026-02-01T00:00:00Z", pictures=["inat:1000", "inat:1001", "inat:9"],
+               people={me: {"photos": 4, "fixes": {"ring": 2}}, "someone-else": {"photos": 9, "fixes": {}}})
+    conn.execute("update photos set license_class = 'arr' where photo_id = 1001")
+    conn.commit()
+    r = c.get("/api/color-parts/report")
+    got = r.json()
+    assert got["rounds"] == [1, 2] and got["report"]["round"] == 2
+    assert got["report"]["you"] == {"photos": 4, "fixes": [{"part": "ring", "label": "Ring", "photos": 2}]}
+    assert "someone-else" not in r.text and got["report"]["in_use"] is False
+    # Not a photo that may no longer be shown, nor one that is not in the set.
+    assert [p["photo_key"] for p in got["report"]["pictures"]] == ["inat:1000"]
+    assert got["report"]["pictures"][0]["image"] == "/api/color-parts/photo/inat:1000"
+    assert c.get("/api/color-parts/report?round=1").json()["report"]["in_use"] is True
+
+
+# --- skipping, and whose photos --------------------------------------------------------------
 
 def test_skipped_photos_are_not_offered_again(site):
     c, _, _ = site
