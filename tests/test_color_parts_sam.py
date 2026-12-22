@@ -92,6 +92,7 @@ def masker(clock, **kw):
 
 
 def test_nothing_loads_until_asked_and_a_photo_s_embedding_is_made_once():
+    pytest.importorskip("torch")
     clock = Clock()
     m, model, loads = masker(clock)
     assert not m.loaded and loads == []
@@ -106,6 +107,7 @@ def test_nothing_loads_until_asked_and_a_photo_s_embedding_is_made_once():
 
 
 def test_only_the_last_few_photos_embeddings_are_kept():
+    pytest.importorskip("torch")
     m, model, _ = masker(Clock(), cache=2)
     for k in ("a", "b", "c", "a"):
         m.warm(k, lambda: "im")
@@ -113,6 +115,7 @@ def test_only_the_last_few_photos_embeddings_are_kept():
 
 
 def test_sam_and_its_embeddings_are_dropped_after_ten_idle_minutes():
+    pytest.importorskip("torch")
     clock = Clock()
     m, model, loads = masker(clock)
     m.warm("a", lambda: "im")

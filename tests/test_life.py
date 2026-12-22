@@ -52,6 +52,7 @@ def identifier() -> life.LifeIdentifier:
 # --- the answer -----------------------------------------------------------------------------
 
 def test_a_clear_photo_is_named_to_species_with_up_to_five_suggestions():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n0=1.0)[None])
     assert out["answer"] == {"rank": "species", "name": "Taxon 11", "common_name": "a beetle",
                              "inat_taxon_id": 11, "kind": "insect"}
@@ -60,28 +61,33 @@ def test_a_clear_photo_is_named_to_species_with_up_to_five_suggestions():
 
 
 def test_species_it_can_t_tell_apart_are_named_at_the_rank_they_share():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n0=1.0, n2=1.0)[None])
     assert (out["answer"]["rank"], out["answer"]["inat_taxon_id"]) == ("genus", 110)
 
 
 def test_a_kind_is_never_named_finer_than_it_was_shown_to_bear():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n3=1.0)[None])
     assert (out["answer"]["rank"], out["answer"]["inat_taxon_id"]) == ("family", 2100)
     assert out["suggestions"][0]["inat_taxon_id"] == 21, "the species is still suggested"
 
 
 def test_a_name_inaturalist_lacks_is_never_given_but_counts_for_its_genus():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n5=1.0)[None])
     assert (out["answer"]["rank"], out["answer"]["inat_taxon_id"]) == ("genus", 110)
     assert all(s["inat_taxon_id"] for s in out["suggestions"])
 
 
 def test_an_unclear_photo_gets_no_answer_but_the_closest_names():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n0=1.0, n3=1.0, n4=1.0)[None])
     assert out["answer"] is None and out["message"] == life.UNSURE and out["suggestions"]
 
 
 def test_the_state_moves_the_answer_to_the_species_recorded_there():
+    pytest.importorskip("torch")
     like_both = photo(n0=1.0, n2=0.98)[None]
     assert identifier().identify(like_both)["suggestions"][0]["inat_taxon_id"] == 11
     there = identifier().identify(like_both, "IN")["suggestions"]
@@ -90,15 +96,18 @@ def test_the_state_moves_the_answer_to_the_species_recorded_there():
 
 
 def test_a_species_never_recorded_there_is_not_ruled_out():
+    pytest.importorskip("torch")
     assert identifier().identify(photo(n3=1.0)[None], "IN")["answer"]["inat_taxon_id"] == 2100
 
 
 def test_several_photos_make_one_answer():
+    pytest.importorskip("torch")
     out = identifier().identify(np.stack([photo(n0=1.0, n2=1.0), photo(n0=1.0)]))
     assert out["answer"]["inat_taxon_id"] == 11
 
 
 def test_a_fungus_is_sent_to_the_fungus_route():
+    pytest.importorskip("torch")
     assert identifier().identify(photo(n4=1.0)[None])["hint"] == life.USE_FUNGUS
     assert identifier().identify(photo(n0=1.0)[None])["hint"] is None
 
@@ -129,6 +138,7 @@ def test_a_folder_made_for_another_model_is_refused(tmp_path):
 # --- the likely genus -------------------------------------------------------------------------
 
 def test_the_genus_is_said_first_and_the_species_shown_with_it():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n0=1.0, n2=1.0)[None])
     assert out["likely_genus"] == {"name": "Taxon 110", "common_name": None,
                                    "inat_taxon_id": 110, "sure": True}
@@ -137,11 +147,13 @@ def test_the_genus_is_said_first_and_the_species_shown_with_it():
 
 
 def test_a_sure_species_is_said_after_its_genus():
+    pytest.importorskip("torch")
     assert identifier().identify(photo(n0=1.0)[None])["summary"] == (
         "Likely genus Taxon 110. Likely species Taxon 11 (a beetle).")
 
 
 def test_a_genus_it_can_t_be_sure_of_says_so():
+    pytest.importorskip("torch")
     out = identifier().identify(photo(n3=1.0)[None])            # a slime mold: family at most
     assert out["likely_genus"]["inat_taxon_id"] == 210 and out["likely_genus"]["sure"] is False
     assert out["summary"] == "Likely genus Taxon 210, not certain. Sure only of the family: Taxon 2100."
@@ -210,6 +222,7 @@ def test_no_second_opinion_says_why(bodies, status):
 
 
 def test_the_answer_gives_the_names_it_states_and_those_at_five_percent():
+    pytest.importorskip("torch")
     given = identifier().identify(photo(n0=1.0, n2=1.0)[None])["given"]
     assert given == ["Taxon 11", "Taxon 110", "Taxon 12"]
 
@@ -263,6 +276,7 @@ def client(conn, tmp_path, monkeypatch):
 
 
 def test_a_developer_and_the_app_get_names(client):
+    pytest.importorskip("torch")
     for who in (DEVELOPER, APP):
         r = ask(client, BEETLE, region="in", headers=who)
         assert r.status_code == 200, r.text
@@ -274,6 +288,7 @@ def test_nobody_without_a_token_does(client):
 
 
 def test_no_chance_and_no_place_finer_than_a_state_is_ever_given(client):
+    pytest.importorskip("torch")
     r = ask(client, TWO_BEETLES, region="IN", latitude="39.7684", longitude="-86.1581")
     text = json.dumps({k: v for k, v in r.json().items() if k != "timing"}).lower()
     assert r.status_code == 200 and "39.7" not in text and "86.1" not in text
@@ -281,6 +296,7 @@ def test_no_chance_and_no_place_finer_than_a_state_is_ever_given(client):
 
 
 def test_it_never_calls_itself_mycomap_s_model_or_names_the_one_underneath(client):
+    pytest.importorskip("torch")
     text = ask(client, BEETLE).text
     assert apiv1.PUBLIC_MODEL_NAME not in text
     assert not any(w in text.lower() for w in apiv1.INTERNAL_MARKERS)
@@ -320,6 +336,7 @@ def test_a_model_without_the_frozen_vectors_answers_503(conn, tmp_path, monkeypa
 
 
 def test_it_reads_one_photo_at_a_time_behind_people_identifying_fungi(client, monkeypatch):
+    pytest.importorskip("torch")
     jobs = []
     run = workqueue.ModelQueue.run
 
@@ -333,6 +350,7 @@ def test_it_reads_one_photo_at_a_time_behind_people_identifying_fungi(client, mo
 
 
 def test_a_find_the_fungus_route_counted_is_not_counted_again(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     monkeypatch.setenv("MV_QUOTAS", "count")
     client = make(conn, tmp_path, monkeypatch)
 
@@ -372,6 +390,7 @@ def with_inat(conn, tmp_path, monkeypatch, answer, **kw):
 
 
 def test_a_member_gets_inaturalist_s_opinion_from_their_own_account(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_ELSE)
     body = ask(client, BEETLE, headers=MEMBER, region="IN").json()
     assert [n["name"] for n in body["second_opinion"]["names"]] == ["Taxon 77"]
@@ -382,24 +401,28 @@ def test_a_member_gets_inaturalist_s_opinion_from_their_own_account(conn, tmp_pa
 
 
 def test_an_inaturalist_that_agrees_says_nothing(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     _, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     assert ask(client, BEETLE, headers=MEMBER).json()["second_opinion"] == {
         "source": "iNaturalist", "status": "ok", "agrees_on": "species", "names": []}
 
 
 def test_at_most_three_photos_go_to_inaturalist(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     ask(client, *[BEETLE] * 5, headers=MEMBER)
     assert len(fake.sent) == 3
 
 
 def test_a_caller_can_turn_the_second_opinion_off(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     body = ask(client, BEETLE, headers=MEMBER, second_opinion="false").json()
     assert body["second_opinion"] is None and fake.sent == []
 
 
 def test_nothing_goes_to_inaturalist_for_a_credential_with_nobody_to_ask_as(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     for who in (APP, ORG):
         assert ask(client, BEETLE, headers=who).json()["second_opinion"] is None
@@ -407,6 +430,7 @@ def test_nothing_goes_to_inaturalist_for_a_credential_with_nobody_to_ask_as(conn
 
 
 def test_a_developer_token_is_asked_for_by_its_id_never_by_a_member(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     org = FakeOrg()
     org.answers[DEV_KEY]["uid"] = "member-9"      # not sent today, and not used if it ever is
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11, org=org)
@@ -416,18 +440,21 @@ def test_a_developer_token_is_asked_for_by_its_id_never_by_a_member(conn, tmp_pa
 
 
 def test_a_member_is_asked_for_by_their_id_and_no_token_id_goes_along(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     fake, client = with_inat(conn, tmp_path, monkeypatch, SAYS_11)
     ask(client, BEETLE, headers=MEMBER)
     assert fake.sent[0]["org_user_id"] == "member-7" and "key_id" not in fake.sent[0]
 
 
 def test_inaturalist_failing_or_slow_never_breaks_or_holds_the_answer(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     _, client = with_inat(conn, tmp_path, monkeypatch, ConnectionError("down"))
     body = ask(client, BEETLE, headers=MEMBER).json()
     assert body["answer"] and body["second_opinion"]["status"] == "unavailable"
 
 
 def test_a_slow_inaturalist_is_not_waited_for(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     monkeypatch.setattr(life_api, "INAT_WAIT", 0.05)
     held = threading.Event()
     client = make(conn, tmp_path, monkeypatch, inat_suggestions=inat_suggest.Suggestions(
@@ -454,6 +481,7 @@ def test_a_fungus_answer_says_null_for_a_fungus_while_the_route_is_on(client):
 
 
 def test_the_public_docs_list_it_as_available_only_while_it_is_on(client):
+    pytest.importorskip("torch")
     doc = client.get("/api/docs/v1.json").json()
     entry = next(e for e in apidocs.endpoints(doc) if e["path"] == "/identify/life")
     assert entry["status"] == "available"

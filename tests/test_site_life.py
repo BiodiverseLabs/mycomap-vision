@@ -399,6 +399,7 @@ def test_boundary_files_are_read_gzipped_or_plain_with_their_source_lines(tmp_pa
 # --- through the website's Identify ---------------------------------------------------------
 
 def test_a_photo_with_no_fungus_is_answered_with_the_general_names(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch), BEETLE)
     assert r["gate"]["verdict"] == "not_fungus"
     life_out = r["other_life"]
@@ -410,6 +411,7 @@ def test_a_photo_with_no_fungus_is_answered_with_the_general_names(conn, tmp_pat
 
 def test_a_photo_the_gate_is_unsure_of_is_answered_with_the_general_names(conn, tmp_path,
                                                                           monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch), UNSURE_BEETLE)
     assert r["gate"]["verdict"] == "unsure"
     assert r["other_life"]["answer"]["name"] == "Taxon 11"
@@ -422,12 +424,14 @@ def test_an_unsure_photo_the_general_names_read_as_a_fungus_gets_none(conn, tmp_
 
 
 def test_a_slime_mould_is_answered_with_them_too(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch), SLIME)
     assert r["gate"]["looks_like"] == "slime"
     assert r["other_life"]["answer"]["inat_taxon_id"] == 2100
 
 
 def test_a_fungus_find_has_no_general_answer_and_notes_its_left_out_photo(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch), MUSHROOM, MUSHROOM, BEETLE)
     assert r["gate"]["verdict"] == "fungus" and "other_life" not in r
     notes = [ph.get("ecology") for ph in sorted(r["per_photo"], key=lambda ph: ph["photo"])]
@@ -436,6 +440,7 @@ def test_a_fungus_find_has_no_general_answer_and_notes_its_left_out_photo(conn, 
 
 
 def test_a_habitat_photo_kept_in_a_fungus_find_gets_a_note(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch, tagger=Tagger()), MUSHROOM, HABITAT_BEETLE)
     by = {ph["photo"]: ph for ph in r["per_photo"]}
     assert r["gate"]["verdict"] == "fungus" and by[1]["gate"]["verdict"] == "fungus"
@@ -444,6 +449,7 @@ def test_a_habitat_photo_kept_in_a_fungus_find_gets_a_note(conn, tmp_path, monke
 
 
 def test_the_state_comes_from_the_place_given(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     places = site_life.build_places([(39.7, -86.2, "Indiana")], {"IN": "Indiana", "HI": "Hawaii"},
                                     reach=0)
     client = make(conn, tmp_path, monkeypatch, places=places)
@@ -452,6 +458,7 @@ def test_the_state_comes_from_the_place_given(conn, tmp_path, monkeypatch):
 
 
 def test_without_the_grid_names_are_not_ranked_by_state(conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     r = upload(make(conn, tmp_path, monkeypatch), BEETLE, lat="39.7", lng="-86.2")
     assert r["other_life"]["region"] is None
 
@@ -538,6 +545,7 @@ def test_the_places_command_builds_the_grid_from_boundary_files(conn, tmp_path, 
 
 def test_the_names_are_compared_after_the_model_is_free_not_while_others_wait(
         conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from mycomap_vision import workqueue
     queues, held = [], []
     made = workqueue.ModelQueue.__init__
@@ -558,6 +566,7 @@ def test_the_names_are_compared_after_the_model_is_free_not_while_others_wait(
 
 def test_a_shared_link_shows_the_general_answer_and_the_ecology_note_again(
         conn, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
     from mycomap_vision import runs
     store = runs.RunStore(runs.DirObjects(tmp_path / "bucket"), write=lambda job: job(),
                           note=lambda s: None, index=runs.OwnerIndex(tmp_path / "runs.sqlite"))
