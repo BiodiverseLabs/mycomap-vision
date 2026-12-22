@@ -23,7 +23,9 @@ SWAP_GB="${SWAP_GB:-4}"
 # Same versions as the laptop and the GPU trainer; the CPU wheels have no CUDA.
 TORCH="${TORCH:-torch==2.14.0 torchvision==0.29.0}"
 # transformers: SAM for Color the parts (color_parts_sam.py), the pyproject `parts` pin.
-MODEL_LIBS="${MODEL_LIBS:-timm==1.0.30 open_clip_torch==3.3.0 numpy==2.5.2 pillow==12.3.0 transformers==5.24.1}"
+# Installed over requirements/box.txt, so a package pinned there must have the same version
+# here (Pillow 13; the GPU trainer's own lock still has 12.3.0).
+MODEL_LIBS="${MODEL_LIBS:-timm==1.0.30 open_clip_torch==3.3.0 numpy==2.5.2 pillow==13.0.0 transformers==5.24.1}"
 PREFETCH="${PREFETCH:-imageomics/bioclip-2 facebook/sam-vit-base}"
 
 if [ "$(id -un)" = "root" ]; then
