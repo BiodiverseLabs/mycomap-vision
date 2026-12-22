@@ -1404,3 +1404,82 @@ def test_the_report_breaks_the_answers_down_by_how_many_photos_answered(conn, st
     assert got["2"]["records"] == 0 and got["2"]["mean_top_confidence"] is None
     assert got["3"]["records"] == 1 and got["4+"]["records"] == 1
     assert ds._summary(rows(store))["by_photos"] == got
+
+
+# --- saved as it goes, and picked up after a restart -----------------------------------------
+
+def in_parts(right, seen, stop_after=None, size=1):
+    """Tonight's answers `size` records at a time; the server stops after `stop_after` parts."""
+    def parts(pair, recs, saved):
+        seen.append(([r["observation_id"] for r in recs], [r["observation_id"] for r in saved]))
+        for i in range(0, len(recs), size):
+            if stop_after is not None and i // size >= stop_after:
+                raise RuntimeError("the server was restarted")
+            yield {m.id: says(right)(m, recs[i:i + size]) for m in pair}
+    return parts
+
+
+def test_answers_are_saved_as_they_come_and_a_run_cut_short_is_picked_up(conn, store):
+    add(conn, [{"n": n, "name": "A x", "day": "2026-11-24"} for n in ("31", "32", "33")])
+    right, seen, said = {"31": True, "32": True, "33": True}, [], []
+    with pytest.raises(RuntimeError):
+        ds.score_pending(store, conn, [V2], None, frozenset(), now="2026-11-25T08:00:00+00:00",
+                         companion=V1C, answer_parts=in_parts(right, seen, stop_after=2),
+                         note=said.append)
+    first = rows(store, None)
+    assert {(r["record_key"], r["model_id"]) for r in first} == {
+        (k, m) for k in ("33", "32") for m in ("v1", "v2")}, "both models' rows, two records"
+    assert "v2: 1 of 3 saved" in said[0] and "v2: 2 of 3 saved" in said[1]
+    # The next run asks only for the rest, and is told what was saved, to keep it hidden.
+    out = ds.score_pending(store, conn, [V2], None, frozenset(), now="2026-11-26T08:00:00+00:00",
+                           companion=V1C, answer_parts=in_parts(right, seen), note=said.append)
+    assert seen[1] == (["31"], ["32", "33"])
+    assert out["v2"]["scored"] == 1 and "picking up a run cut short, 2 records" in said[2]
+    assert len(rows(store, None)) == 6
+    assert [r for r in rows(store, None) if r["record_key"] != "31"] == first, "never rewritten"
+    # Finished: the night after hides nothing of it, its records are references by then.
+    add(conn, [{"n": n, "name": "A x", "day": "2026-11-24"} for n in ("31", "32", "33", "34")])
+    ds.score_pending(store, conn, [V2], None, frozenset(), now="2026-11-27T08:00:00+00:00",
+                     companion=V1C, answer_parts=in_parts({**right, "34": True}, seen))
+    assert seen[2] == (["34"], [])
+
+
+def test_a_record_with_no_answer_in_any_part_waits(conn, store):
+    add(conn, [{"n": n, "name": "A x", "day": "2026-11-24"} for n in ("35", "36")])
+    out = ds.score_pending(store, conn, [V2], None, frozenset(),
+                           answer_parts=in_parts({"35": True}, []))
+    assert out["v2"]["scored"] == 1 and out["v2"]["waiting: no vectors yet"] == 1
+    assert [r["record_key"] for r in rows(store)] == ["35"]
+
+
+def test_a_night_cut_short_ends_with_the_rows_of_one_whole_run(conn, tmp_path, monkeypatch):
+    # 107, answered first, has a twin in the reference (103): both must stay hidden from the
+    # record answered after the restart, or that one gets an easier question.
+    from mycomap_vision.identify import Identifier
+    client = paired_site(conn, tmp_path, monkeypatch, groups={"107": 0, "103": 0})
+    monkeypatch.setattr(ds, "SAVE_EVERY", 1)
+    es, score = client.app.state.early_store, client.app.state.score_daily_scores
+
+    def kept():
+        with es.lock:
+            got = rows(es.conn, None)
+            refs = es.conn.execute("select model_id, record_key, refs_json from cut_answer_refs "
+                                   "order by 1, 2").fetchall()
+        return [{k: v for k, v in r.items() if k != "decided_at"} for r in got], refs
+
+    assert score()["v2"]["scored"] == 2
+    whole = kept()
+    es.conn = ea.connect(None)                          # the same night, on a fresh ledger
+    real, calls = Identifier.identify_vectors, []
+
+    def restart(self, *a, hidden=None, **kw):
+        calls.append({str(o) for o in self.col_record.obs[self.col_record.rec[hidden]].tolist()})
+        if len(calls) == 3:                             # one record saved: v2's and v1's answers
+            raise RuntimeError("the server was restarted")
+        return real(self, *a, hidden=hidden, **kw)
+    monkeypatch.setattr(Identifier, "identify_vectors", restart)
+    assert "restarted" in score()["error"]
+    assert {r["record_key"] for r in kept()[0]} == {"107"}
+    assert score()["v2"]["scored"] == 1
+    assert kept() == whole
+    assert all({"103", "106", "107"} <= hid for hid in calls)

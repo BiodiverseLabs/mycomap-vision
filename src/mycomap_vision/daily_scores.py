@@ -126,7 +126,9 @@ MV_DAILY_SCORES_MODELS, or one cut before the paper's seal or PAIRED_FROM, is re
 pages' v1 choice keeps its sealed numbers (/api/how-good).
 
 State: the ledger is a table in state/early-answers.sqlite (early_answers.default_path), which
-outlives releases. Only aggregates leave it (report, paired, internal_payload;
+outlives releases. A night's answers are saved every SAVE_EVERY records, and a night cut short
+is picked up by the next with the saved records still hidden (cut_runs, interrupted), so its
+rows are what one whole run would have written. Only aggregates leave it (report, paired, internal_payload;
 research_public.daily_scores).
 """
 
@@ -138,10 +140,11 @@ import json
 import math
 import re
 import sqlite3
+import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable
+from typing import Callable, Iterable
 
 from . import config
 
@@ -153,6 +156,7 @@ COMPANION_SETTING = "MV_DAILY_SCORES_V1"
 V1 = "v1"                         # the pages' sealed choice: /api/how-good, never public here
 ROLLING_DAYS = 7
 DEFAULT_LIMIT = 5000              # answers made in one night (the first night catches up)
+SAVE_EVERY = 50                   # records answered between saves: what a restart can lose
 
 # The Paper Coordinator's ruling (research f79c7d2): the records this ledger may hold. Both
 # are changed by a commit the coordinator asks for, never by a setting.
@@ -297,6 +301,15 @@ create trigger if not exists cut_answer_refs_no_update before update on cut_answ
 begin select raise(abort, 'cut_answer_refs is a ledger: no UPDATE'); end;
 create trigger if not exists cut_answer_refs_no_delete before delete on cut_answer_refs
 begin select raise(abort, 'cut_answer_refs is a ledger: no DELETE'); end;
+-- Bookkeeping, not a ledger: a run's rows (cut_answers.decided_at = started_at) are saved as it
+-- goes, and one with no finished_at was cut short (a restart). The next run answers the rest
+-- with that run's saved records still hidden (interrupted), as they were for the whole of it.
+create table if not exists cut_runs (
+    cohort       text not null,
+    started_at   text not null,
+    finished_at  text,
+    primary key (cohort, started_at)
+);
 """
 
 # Remade each time from S2_STOP, so a commit that moves the stop moves the ledger's own refusal.
@@ -680,6 +693,11 @@ answered as tonight's test: from the records verified before them, with the plac
 v1's runs use (evaluate.context_of), every one of them left out of the reference and of the
 place prior."""
 
+AnswerParts = Callable[[list, list, list], Iterable[dict]]
+"""(the pair's models, tonight's records, the records an interrupted run saved) -> parts of
+{model id: {record key: answer as Answer's}}, each record in one part, for every model that can
+answer it. All of tonight's records, and the interrupted run's, are hidden for every part."""
+
 
 def depth_at_cut(manifest: sqlite3.Connection, cut: str, judge, answer_key: str):
     """name_equiv.ReferenceDepth of the North American, unconflicted, fungal records first
@@ -765,6 +783,24 @@ def learn_routes(store: sqlite3.Connection, manifest: sqlite3.Connection, model:
     return len(rows)
 
 
+def interrupted(store: sqlite3.Connection, manifest: sqlite3.Connection,
+                model: Declared) -> list[dict]:
+    """The records saved by the cohort's runs that never finished ({"observation_id", "source",
+    "source_id"}): hidden, with their twins, from the run that answers the rest, so that no
+    record is answered from one it was tonight's test beside."""
+    keys = [r[0] for r in store.execute(
+        "select distinct record_key from cut_answers where cohort = ? and decided_at in "
+        "(select started_at from cut_runs where cohort = ? and finished_at is null) "
+        "order by record_key", (model.id, model.id))]
+    out: list[dict] = []
+    for i in range(0, len(keys), 500):
+        part = keys[i:i + 500]
+        out += [dict(zip(("observation_id", "source", "source_id"), r)) for r in manifest.execute(
+            "select observation_id, source, source_id from records where observation_id in "
+            f"({', '.join('?' for _ in part)})", part)]
+    return out
+
+
 def _same(values) -> bool:
     return len({v for v in values}) <= 1
 
@@ -773,11 +809,14 @@ def score_pending(store: sqlite3.Connection, manifest: sqlite3.Connection,
                   models: list[Declared], answer: Answer, held: frozenset,
                   now: str | None = None, limit: int = DEFAULT_LIMIT, lock=None,
                   answer_key: str | None = None, companion: Companion | None = None,
-                  code: str | None = None) -> dict:
+                  code: str | None = None, answer_parts: AnswerParts | None = None,
+                  note: Callable[[str], None] | None = None) -> dict:
     """Decides, once, each record first green after a model's cut that has no decision yet
     (see the module's notes): every model of the pair (pair_of) answers it, and its rows are
-    written together once all have answered from the same photos. Returns counts per model
-    id (records, not rows), with the records by group."""
+    written together once all have answered from the same photos. With `answer_parts` each
+    part is saved as it comes and `note`d, so a restart loses one part, not the night; a run
+    cut short is picked up by the next (interrupted). Returns counts per model id (records,
+    not rows), with the records by group."""
     from . import name_equiv
     from .early_answers import DEPTH, Judge, ranked_lists
     answer_key = answer_key or name_equiv.ANSWER_KEY
@@ -797,68 +836,102 @@ def score_pending(store: sqlite3.Connection, manifest: sqlite3.Connection,
             stats["waiting: tonight's limit"] += len(todo) - len(batch)
         # Every record of the batch goes to every model: none is skipped for how .org
         # validated it, or for whether .org ever called Vision on it.
-        got = {m.id: (answer(m, batch) or {}) if batch else {} for m in pair}
-        decided: list[tuple[dict, list[dict]]] = []
-        for rec in batch:
-            gs = [got[m.id].get(rec["observation_id"]) for m in pair]
-            if not all(gs):
-                stats["waiting: no vectors yet"] += 1
-            elif not (_same(g.get("photos_sha") for g in gs)
-                      and _same(g.get("hidden_sha") for g in gs)
-                      and all(_same(g.get(c) for g in gs) for c in SAME_FIND_COLUMNS)):
-                stats["waiting: the models' photos or hidden records differ"] += 1
-            else:
-                decided.append((rec, gs))
-        names = [c["name"] for _, gs in decided for g in gs
-                 for c in (g.get("lists") or {}).get("species") or []]
-        judge = Judge(manifest, names) if decided else None
-        depth = depth_at_cut(manifest, model.cut, judge, answer_key) if decided else None
-        rows, refs, groups = [], [], Counter()
-        for rec, gs in decided:
-            labs = judge.truth(rec.get("scientific_name"), rec.get("genus"), rec.get("family"))
-            outcome = SCORED if labs is not None else NOT_FUNGUS
-            route = route_of(rec)
-            green = rec["green_at"].astimezone(timezone.utc)
-            for m, g in zip(pair, gs):
-                base = {"cohort": model.id, "model_id": m.id, "backbone": m.backbone,
-                        "method": m.method, "cut": model.cut,
-                        "record_key": rec["observation_id"], "decided_at": now,
-                        "outcome": outcome, "green_at": green.isoformat(timespec="seconds"),
-                        "green_day": green.date().isoformat(), "green_rule": rec["green_rule"],
-                        "first_green_at": rec.get("first_green_at"),
-                        "release": g.get("release"), "reference_state": g.get("reference_state"),
-                        "code_commit": code, "photos_sha": g.get("photos_sha"),
-                        "hidden_sha": g.get("hidden_sha"), **route,
-                        **{c: g.get(c) for c in SAME_FIND_COLUMNS}}
-                if outcome == SCORED:
-                    lists, _ = ranked_lists(None, g["lists"], DEPTH)
-                    lists = {r: lists.get(r) or [] for r in RANKS}
-                    base.update({
-                        "photos": int(g.get("photos") or 0),
-                        "place_used": int(bool(g.get("place_used"))),
-                        "date_used": int(bool(g.get("date_used"))),
-                        "answer_key": answer_key,
-                        "depth": max((len(v) for v in lists.values()), default=0),
-                        "ranks_json": json.dumps(lists, separators=(",", ":")),
-                        "truth_species": labs.species or None,
-                        "truth_genus": labs.genus or None,
-                        "truth_family": labs.family or None,
-                        "species_depth_at_cut": depth(labs.species) if labs.species else None,
-                        **judge_lists(lists, labs, judge, answer_key)})
-                rows.append(tuple(base.get(c) for c in COLUMNS))
-                if outcome == SCORED and g.get("refs"):
-                    refs.append((model.id, m.id, rec["observation_id"],
-                                 json.dumps(g["refs"], separators=(",", ":"), sort_keys=True),
-                                 code))
-            stats[outcome] += 1
-            groups[route["route_group"]] += 1
         with guard:
-            with store:
-                store.executemany(f"insert or ignore into cut_answers ({', '.join(COLUMNS)}) "
-                                  f"values ({', '.join('?' for _ in COLUMNS)})", rows)
-                store.executemany("insert or ignore into cut_answer_refs (cohort, model_id, "
-                                  "record_key, refs_json, code_commit) values (?, ?, ?, ?, ?)",
-                                  refs)
+            before = interrupted(store, manifest, model)
+            if batch:
+                with store:
+                    store.execute("insert or ignore into cut_runs (cohort, started_at) "
+                                  "values (?, ?)", (model.id, now))
+        if before and note:
+            note(f"scores since training: {model.id}: picking up a run cut short, "
+                 f"{len(before):,} records already saved")
+        if not batch:
+            parts: Iterable[dict] = ()
+        elif answer_parts is not None:
+            parts = answer_parts(pair, batch, before)
+        else:
+            parts = ({m.id: answer(m, batch) or {} for m in pair},)
+        waiting = {r["observation_id"]: r for r in batch}
+        depth, groups, saved, began = None, Counter(), 0, time.monotonic()
+        for got in parts:
+            decided: list[tuple[dict, list[dict]]] = []
+            for key in [k for k in waiting if any(k in (got.get(m.id) or {}) for m in pair)]:
+                rec = waiting[key]
+                gs = [(got.get(m.id) or {}).get(key) for m in pair]
+                if not all(gs):
+                    continue                                # left waiting: no vectors yet
+                del waiting[key]
+                if not (_same(g.get("photos_sha") for g in gs)
+                        and _same(g.get("hidden_sha") for g in gs)
+                        and all(_same(g.get(c) for g in gs) for c in SAME_FIND_COLUMNS)):
+                    stats["waiting: the models' photos or hidden records differ"] += 1
+                else:
+                    decided.append((rec, gs))
+            if not decided:
+                continue
+            names = [c["name"] for _, gs in decided for g in gs
+                     for c in (g.get("lists") or {}).get("species") or []]
+            judge = Judge(manifest, names)
+            if depth is None:
+                depth = depth_at_cut(manifest, model.cut, judge, answer_key)
+            rows, refs = [], []
+            for rec, gs in decided:
+                labs = judge.truth(rec.get("scientific_name"), rec.get("genus"), rec.get("family"))
+                outcome = SCORED if labs is not None else NOT_FUNGUS
+                route = route_of(rec)
+                green = rec["green_at"].astimezone(timezone.utc)
+                for m, g in zip(pair, gs):
+                    base = {"cohort": model.id, "model_id": m.id, "backbone": m.backbone,
+                            "method": m.method, "cut": model.cut,
+                            "record_key": rec["observation_id"], "decided_at": now,
+                            "outcome": outcome, "green_at": green.isoformat(timespec="seconds"),
+                            "green_day": green.date().isoformat(), "green_rule": rec["green_rule"],
+                            "first_green_at": rec.get("first_green_at"),
+                            "release": g.get("release"), "reference_state": g.get("reference_state"),
+                            "code_commit": code, "photos_sha": g.get("photos_sha"),
+                            "hidden_sha": g.get("hidden_sha"), **route,
+                            **{c: g.get(c) for c in SAME_FIND_COLUMNS}}
+                    if outcome == SCORED:
+                        lists, _ = ranked_lists(None, g["lists"], DEPTH)
+                        lists = {r: lists.get(r) or [] for r in RANKS}
+                        base.update({
+                            "photos": int(g.get("photos") or 0),
+                            "place_used": int(bool(g.get("place_used"))),
+                            "date_used": int(bool(g.get("date_used"))),
+                            "answer_key": answer_key,
+                            "depth": max((len(v) for v in lists.values()), default=0),
+                            "ranks_json": json.dumps(lists, separators=(",", ":")),
+                            "truth_species": labs.species or None,
+                            "truth_genus": labs.genus or None,
+                            "truth_family": labs.family or None,
+                            "species_depth_at_cut": depth(labs.species) if labs.species else None,
+                            **judge_lists(lists, labs, judge, answer_key)})
+                    rows.append(tuple(base.get(c) for c in COLUMNS))
+                    if outcome == SCORED and g.get("refs"):
+                        refs.append((model.id, m.id, rec["observation_id"],
+                                     json.dumps(g["refs"], separators=(",", ":"), sort_keys=True),
+                                     code))
+                stats[outcome] += 1
+                groups[route["route_group"]] += 1
+            with guard:
+                with store:
+                    store.executemany(
+                        f"insert or ignore into cut_answers ({', '.join(COLUMNS)}) "
+                        f"values ({', '.join('?' for _ in COLUMNS)})", rows)
+                    store.executemany(
+                        "insert or ignore into cut_answer_refs (cohort, model_id, "
+                        "record_key, refs_json, code_commit) values (?, ?, ?, ?, ?)", refs)
+            saved += len(decided)
+            if note:
+                note(f"scores since training: {model.id}: {saved:,} of {len(batch):,} saved, "
+                     f"{(time.monotonic() - began) / saved:.1f} s a record")
+        if waiting:
+            stats["waiting: no vectors yet"] += len(waiting)
+        with guard:
+            with store:                 # done: this run, and any it picked up
+                store.execute("update cut_runs set finished_at = ? where cohort = ? "
+                              "and finished_at is null",
+                              (datetime.now(timezone.utc).isoformat(timespec="seconds"), model.id))
             learned = learn_routes(store, manifest, model, now, code)
         if learned:
             stats["routes learned"] += learned
