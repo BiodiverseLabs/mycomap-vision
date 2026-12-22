@@ -562,3 +562,22 @@ def test_a_provisioned_box_has_sam_for_color_the_parts():
         assert pin in libs, pin
     assert color_parts_sam.SAM_MODEL in prefetch
     assert env_template()["HF_HUB_OFFLINE"] == "1"
+
+
+def test_the_model_libraries_never_replace_a_version_the_boxs_lock_pins():
+    """provision.sh installs them after requirements/box.txt: until December 2026 they put
+    Pillow back from 13.0.0 to 12.3.0, the version with the critical decoder advisories."""
+    lock = (config.REPO_ROOT / "requirements" / "box.txt").read_text(encoding="utf-8")
+
+    def norm(name: str) -> str:
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    locked = {norm(n): v for n, v in re.findall(r"^([\w.-]+)==([^\s\\;]+)", lock, re.M)}
+    provision = read("provision.sh")
+    after = {}
+    for var in ("TORCH", "MODEL_LIBS"):
+        libs = re.search(rf'^{var}="\$\{{{var}:-([^}}]*)\}}"', provision, re.M).group(1)
+        after |= {norm(n): v for n, _, v in (lib.partition("==") for lib in libs.split())}
+    assert after["pillow"] == locked["pillow"]
+    both = after.keys() & locked.keys()
+    assert {n: after[n] for n in both} == {n: locked[n] for n in both}
