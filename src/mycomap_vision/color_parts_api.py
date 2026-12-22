@@ -24,6 +24,7 @@ from typing import Callable
 import numpy as np
 
 from . import color_parts as cp
+from . import color_parts_round as cpr
 from . import config
 
 STAFF_ONLY = ("Color the parts is open to mycomap.org Contributors, Lab Contributors, Project "
@@ -228,11 +229,36 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
     def bad(e: Exception):
         raise HTTPException(400, str(e))
 
+    def round_now(set_code: str, reports: dict | None = None) -> dict:
+        """The round being colored: the one after the last report, counting from when it ended."""
+        reports = cpr.read_reports(settings.folder, set_code) if reports is None else reports
+        last = max(reports, default=0)
+        since = reports[last].get("until") if last else None
+        return {"number": last + 1, **store.set_stats(set_code, since),
+                "target": cp.ROUND_TARGET, "reports": sorted(reports)}
+
     # --- what the person has done -----------------------------------------------------------
     def me_stats(user: str, set_code: str) -> dict:
         return {**store.user_stats(user, set_code), "check": cp.check_score(store.checks(user))}
 
     # --- routes -----------------------------------------------------------------------------
+    @app.get("/api/color-parts/report")
+    def cp_report(request: Request, set: str = cp.FIRST_SET, round: int | None = None):
+        """A finished round's report (the last one unless `round` names one), or report null
+        with the round so far when none is finished."""
+        who = staff(request)
+        pool = pool_of(set)
+        reports = cpr.read_reports(settings.folder, pool.set_code)
+        number = round if round is not None else max(reports, default=None)
+        if number is not None and number not in reports:
+            raise HTTPException(404, f"no report for round {number} of this set")
+        return {"set": pool.set_code, "rounds": sorted(reports),
+                "now": round_now(pool.set_code, reports),
+                "report": None if number is None else cpr.for_viewer(
+                    reports[number], str(who["sub"]), pool.model_sha256,
+                    lambda key: key in pool.by_key and shown_row(key) is not None,
+                    observation_url)}
+
     @app.get("/api/color-parts/state")
     def cp_state(request: Request, set: str = cp.FIRST_SET):
         who = staff(request)
@@ -251,7 +277,7 @@ def register(app, *, settings: Settings, photos, linked: Callable | None = None,
                         "buttons": [{"code": b.part, "label": b.label, "what": b.what,
                                      "color": cp.COLOURS[b.part]} for b in g.buttons]}
                        for g in cp.GROUPS],
-            "round": {**store.set_stats(pool.set_code), "target": cp.ROUND_TARGET},
+            "round": round_now(pool.set_code),
             "queues": {"mine": len([k for k in own if k not in seen]),
                        "unsure": len([p for p in pool.photos if not p.gold
                                       and p.photo_key not in seen])},

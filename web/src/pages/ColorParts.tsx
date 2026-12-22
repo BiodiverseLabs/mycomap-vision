@@ -4,8 +4,10 @@ import { ArrowUpRight } from "lucide-react";
 import { ApiError, colorPartsApi, type PartsMask, type PartsPhoto, type PartsQueue, type PartsSaved,
          type PartsState } from "@/lib/api";
 import { addClick, addStroke, CHIPS, checkRowText, DRAG_MIN_PX, fillLine, fillPct, fmt, groupLabels, groupNote,
-         groupOf, guessLine, guessPixels, hexRgb, photoPoint, saveMessage, stepFill, strokePoints, switchGroup, undo,
+         groupOf, guessLine, guessPixels, hexRgb, photoPoint, reportParam, saveMessage, stepFill, strokePoints, switchGroup, undo,
          type Clicks, type Point } from "@/lib/colorParts";
+import { BODY, BTN, CARD, INK, MUTED } from "@/lib/colorPartsStyle";
+import { ColorPartsReport } from "./ColorPartsReport";
 
 // Color the parts (Steve, 2026-12-19; docs/color-the-parts.md): the third Human Feedback tab,
 // staff only for now. Laid out as the design mockup: the round bar, the photo with Vision's guess
@@ -14,12 +16,6 @@ import { addClick, addStroke, CHIPS, checkRowText, DRAG_MIN_PX, fillLine, fillPc
 // photo's group (Steve's "Mushroom parts by group" draft): its record's genus picks it, and the
 // person can switch it.
 
-const CARD = "rounded-xl border border-[#e0d4c5] bg-white dark:border-border dark:bg-card";
-const INK = "text-[#4a3728] dark:text-foreground";
-const BODY = "text-[#5c4a3a] dark:text-foreground/90";
-const MUTED = "text-[#6b5a4b] dark:text-muted-foreground";
-const BTN = "min-h-[38px] rounded-lg border border-[#d6c8b7] bg-white px-3 py-1.5 text-sm text-[#4a3728] "
-  + "hover:bg-[#faf7f3] disabled:opacity-50 dark:border-border dark:bg-background dark:text-foreground";
 const PILL_ON = "border-[#4f7d1c] bg-[#eef7e2] font-bold text-[#2f4d10]";
 const GUESS_ALPHA = 105;     // Vision's guess: faint, under the person's colors
 const MINE_ALPHA = 150;
@@ -55,17 +51,27 @@ export function ColorParts() {
   const [set, setSet] = useState("gilled");
   const state = useQuery({ queryKey: ["color-parts", "state", set], queryFn: () => colorPartsApi.state(set) });
   const [queue, setQueue] = useState<PartsQueue | null>(null);
+  const [reporting, setReporting] = useState(() => reportParam(location.search));
+  const showReport = (on: boolean) => {
+    setReporting(on);
+    // The address says which is open, so a report can be shared.
+    const url = new URL(window.location.href);
+    if (on) { url.searchParams.set("tab", "parts"); url.searchParams.set("report", "1"); } else url.searchParams.delete("report");
+    window.history.replaceState(null, "", url.toString());
+  };
   // Your own observations come first (Steve), when you have any in the set.
   const q: PartsQueue = queue ?? (state.data && state.data.queues.mine > 0 ? "mine" : "unsure");
   if (state.isPending) return <p className="text-sm text-muted-foreground">Loading Color the parts…</p>;
   if (state.error || !state.data) {
     return <p className={BODY} data-testid="parts-error">{errorText(state.error)}</p>;
   }
-  return <Workbench state={state.data} queue={q} onQueue={setQueue} onSet={(s) => { setQueue(null); setSet(s); }} />;
+  if (reporting) return <ColorPartsReport set={set} parts={state.data.parts} onBack={() => showReport(false)} />;
+  return <Workbench state={state.data} queue={q} onQueue={setQueue} onSet={(s) => { setQueue(null); setSet(s); }}
+                    onReport={() => showReport(true)} />;
 }
 
-function Workbench({ state, queue, onQueue, onSet }: {
-  state: PartsState; queue: PartsQueue; onQueue: (q: PartsQueue) => void; onSet: (set: string) => void;
+function Workbench({ state, queue, onQueue, onSet, onReport }: {
+  state: PartsState; queue: PartsQueue; onQueue: (q: PartsQueue) => void; onSet: (set: string) => void; onReport: () => void;
 }) {
   const qc = useQueryClient();
   const colors = useMemo(() => Object.fromEntries(state.parts.map((p) => [p.code, p.color])), [state]);
@@ -356,7 +362,7 @@ function Workbench({ state, queue, onQueue, onSet }: {
       <section aria-label="Training round" className={`${CARD} flex flex-wrap items-center gap-x-7 gap-y-3 bg-[#fffdf9] px-5 py-4`}>
         <div className="min-w-0 flex-[1_1_420px]">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className={`font-display text-lg font-bold ${INK}`}>Training round 1: {set?.label ?? state.set}</h2>
+            <h2 className={`font-display text-lg font-bold ${INK}`}>Training round {round.number}: {set?.label ?? state.set}</h2>
             <span className={`text-sm ${MUTED}`}>
               {round.colored.toLocaleString("en-US")} of {round.target.toLocaleString("en-US")} photos colored · Vision retrains when the round fills
             </span>
@@ -371,6 +377,9 @@ function Workbench({ state, queue, onQueue, onSet }: {
           <Stat n={round.people} label={round.people === 1 ? "person helping" : "people helping"} />
           <Stat n={set?.photos ?? 0} label="photos in this set" />
         </div>
+        <button type="button" className={BTN} onClick={onReport} data-testid="parts-open-report">
+          {round.reports.length ? `Round ${Math.max(...round.reports)} report` : "Round report"}
+        </button>
       </section>
 
       <div className="flex flex-wrap items-start gap-5">

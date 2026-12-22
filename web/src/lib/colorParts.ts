@@ -2,7 +2,8 @@
 // kept apart from React so it can be tested. Clicks use the gold marks' format (marks.json):
 // [x, y, label, size, grow], x and y 0-1 of the photo; a drag along a part adds its points sixth.
 
-import type { PartButton, PartClick, PartsCheckRow, PartsGroup, PartsGuess, PartsMask, PartsRung, PartsSaved } from "./api";
+import type { PartButton, PartClick, PartsCheckRow, PartsGroup, PartsGuess, PartsMask, PartsReport, PartsReportRow, PartsRung, PartsSaved,
+              PartsVerdict } from "./api";
 
 /** The part detector's codes (part_taxonomy: they never change). */
 export const PART_OF_CODE: Record<number, string> = {
@@ -145,7 +146,7 @@ export function hexRgb(hex: string): [number, number, number] {
 }
 
 /** Vision's guess as RGBA pixels, one per patch (the page scales it up, smoothed, faintly). */
-export function guessPixels(guess: PartsGuess, colors: Record<string, string>, alpha = 110): Uint8ClampedArray<ArrayBuffer> {
+export function guessPixels(guess: Pick<PartsGuess, "grid" | "labels">, colors: Record<string, string>, alpha = 110): Uint8ClampedArray<ArrayBuffer> {
   const [rows, cols] = guess.grid;
   const out = new Uint8ClampedArray(new ArrayBuffer(rows * cols * 4));
   for (let i = 0; i < rows * cols; i++) {
@@ -202,3 +203,86 @@ export const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1
 export function photoPoint(clientX: number, clientY: number, box: { left: number; top: number; width: number; height: number }) {
   return { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height };
 }
+
+// --- the round report ---------------------------------------------------------------------------
+
+export const pct = (v: number | null) => (v == null ? "none" : `${Math.round(v * 100)}%`);
+
+export const VERDICTS: Record<PartsVerdict, { label: string; bg: string; ink: string }> = {
+  better: { label: "Better", bg: "#dcefc4", ink: "#2f4d10" },
+  worse: { label: "Worse", bg: "#f6d6d2", ink: "#7a1f14" },
+  same: { label: "No clear change", bg: "#ece6df", ink: "#4a3728" },
+  "too few": { label: "Too few to tell", bg: "#fbe8c8", ink: "#6b4206" },
+};
+
+const listed = (words: string[]) =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+
+const names = (rows: { label: string }[]) => listed(rows.map((r) => r.label.toLowerCase()));
+
+/** What can be said of a part: the held-back photos' answer, else the five-way check's. */
+const told = (p: PartsReportRow): PartsVerdict => (p.verdict === "too few" ? p.cross.verdict : p.verdict);
+
+/** The new detector says the part so freely that most squares it calls it are something else:
+ *  finding more of the part is then no plain win. */
+const overcalls = (p: PartsReportRow) =>
+  !!p.called_after && p.called_after.squares >= 15 && (p.called_after.right ?? 1) < 0.5;
+
+/** The report's first line: what got worse is always said, and what can't be told. */
+export function reportHeadline(r: PartsReport): string {
+  // Where the held-back photos are too few to tell, the five-way check may still tell.
+  const by = (v: PartsVerdict, some = r.parts) => some.filter((p) => told(p) === v)
+    .map((p) => ({ label: p.verdict === v ? p.label : `${p.label} (five-way check)` }));
+  const better = by("better", r.parts.filter((p) => !overcalls(p)));
+  const loose = by("better", r.parts.filter(overcalls)), worse = by("worse"), few = by("too few");
+  const first = better.length && worse.length ? `Vision got better at ${names(better)} and worse at ${names(worse)}.`
+    : better.length ? `Vision got better at ${names(better)}.`
+    : worse.length ? `Vision got worse at ${names(worse)}.`
+    : loose.length ? ""
+    : few.length === r.parts.length ? "Too few photos to say whether Vision changed."
+    : "No clear change this round.";
+  return [first,
+          loose.length ? `Vision finds ${names(loose)} more often, but most of what it calls that is something else.` : "",
+          few.length && few.length < r.parts.length ? `Too few photos to tell on ${names(few)}.` : ""].filter(Boolean).join(" ");
+}
+
+/** Which photos the figures come from, in the reader's words. */
+export function scoredLine(r: PartsReport): string {
+  const s = r.scored;
+  const from = [s.gold ? `${s.gold} photos marked by MycoMap staff` : "",
+                s.round ? `${s.round} of this round's photos` : ""].filter(Boolean);
+  return `At the spots people marked on ${listed(from) || "no photos"}, none of which either detector trained on. `
+    + "A spot is a click, or a point along a drag."
+    + (s.cross ? ` The five-way check scores all ${s.cross} usable photos of the round: five detectors trained the same way, each tested on the fifth it never saw.` : "");
+}
+
+export function weightLine(t: PartsReport["trust"]): string {
+  const who = (n: number) => (n === 1 ? "1 person's colors" : `${n} people's colors`);
+  const out = [t.full ? `${who(t.full)} counted fully` : "", t.part ? `${who(t.part)} counted for less` : "",
+               t.none ? `${who(t.none)} were not used` : ""].filter(Boolean);
+  return out.length ? `By check photos, ${listed(out)}.` : "";
+}
+
+export function fixesLine(who: "you" | "everyone", fixes: { label: string; photos: number }[]): string {
+  if (!fixes.length) return who === "you" ? "You marked no part Vision had missed." : "No one marked a part Vision had missed.";
+  const list = listed(fixes.map((f) => `${f.label.toLowerCase()} on ${f.photos}`));
+  return `Parts Vision had missed that ${who === "you" ? "you" : "people"} marked: ${list}.`;
+}
+
+export function pictureLine(p: { spots: number; right_before: number; right_after: number }): string {
+  return `${p.right_before} of ${p.spots} marked ${p.spots === 1 ? "spot" : "spots"} right before, ${p.right_after} after`;
+}
+
+export function nextLine(n: NonNullable<PartsReport["next"]>): string {
+  const photos = (k: number) => `${k} ${k === 1 ? "photo" : "photos"}`;
+  return n.why === "too few"
+    ? `So far it is marked on ${photos(n.marked_photos)} of the round, and only ${photos(n.scored_photos)} could test it: too few to tell whether Vision is learning it.`
+    : `Vision names it right least often, ${pct(n.after ?? null)} of the time.`;
+}
+
+/** The day a report was made, in Eastern time. */
+export const reportDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric", month: "long", day: "numeric" });
+
+/** ?report=1 opens the round report instead of the coloring screen. */
+export const reportParam = (search: string) => new URLSearchParams(search).get("report") === "1";

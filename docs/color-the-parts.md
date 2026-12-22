@@ -43,9 +43,9 @@ the design mockup (canvas artifact `8bc44095`, `project/Main.dc.html`) and the r
 - **Photo sets.** Four, picked in the "Photo sets" card: gilled (`sae-parts`), boletes and
   polypores (`sae-parts2`), crusts, teeth and corals (`sae-parts3`), and cups, morels,
   puffballs, jelly and more (`sae-parts4`, Steve's set 4: 300 photos with features, none
-  marked yet, so no check photos). A set opens where its pool file exists. Sets 2 and 3 have
-  features for their 60 check photos only, so built today they would offer nothing but
-  check photos: they wait for features on more photos.
+  marked yet, so no check photos). A set opens where its pool file exists. Sets 2 and 3
+  have 300 photos with features each: Steve's 60, and 240 added on 2026-12-22 (24 per
+  species, one per record, never another photo of a record he marked).
 - **Queues.** "Your own observations" (photos in the set whose iNat or MO owner is one of the
   person's linked accounts, read from mycomap.org as Your collections does), then "Photos
   Vision is least sure about" (lowest mean confidence over the patches it calls fungus).
@@ -177,19 +177,81 @@ box, so they survive releases; `MV_COLOR_PARTS_STORE` names another file for a l
 `mv color-parts export` writes every person's colorings as marks.json files, one per person,
 for the next part-head training run.
 
+## Retrain and round report
+
+Nothing here runs on the server or switches the site's detector by itself.
+
+1. **Copy the colorings to the work PC** (reads the live database, so Steve's OK first):
+   `mv color-parts copy-store <data>/color-parts/round-1.sqlite`. Over SSH it opens the live file
+   read-only, prints it as SQL and writes nothing there; a cut-short copy is dropped. The copy
+   holds people's account ids: it stays under `data/`, never committed.
+2. **Retrain and score:** `mv color-parts retrain --data <data> --store <copy> --round 1`. CPU
+   only, no SAM (the masks people saved are used), a few minutes. Writes `model.pt` and
+   `report.json` to `<data>/color-parts/rounds-work/<set>-<n>/` and refuses to write over either.
+   For a later round, `--since` is the last report's `until`. On this Windows laptop don't set
+   `CUDA_VISIBLE_DEVICES=-1`: torch then crashes at random; the command never uses the GPU anyway.
+3. **Show the report:** copy `report.json` to the server as
+   `<MV_COLOR_PARTS_DIR>/rounds/<set>-<n>.json`. The tab reads it without a restart, and the bar
+   starts on the next round, counting colorings first saved after the report's `until`.
+4. **Use the new detector**, on Steve's yes only: `mv color-parts build --model <new model.pt>`
+   for each open set, then copy the pools. The report then says it is in use (same sha256).
+
+**Trained on:** Steve's first 20 marked photos of each set (what the current detector learned
+from) and the round's colorings. Never a coloring of a check photo, another photo of a check
+observation, a photo not cleared for training when the command runs (`cleared`: never v1 val or
+v1-test), or anything from the observations held back.
+
+**Strict parts:** hymenium, stem, peridium and gleba are buttons with finer parts under them, so
+each is met in training only by itself. That is what stopped the detector calling stems bases.
+
+**How a person's colors count** (check score over all their check photos): 90% or more, fully;
+50 to 90%, the score; under 50%, not at all; under 3 checked parts, half. "Vision's guess is
+right" with nothing colored counts half of that, and only if this same detector made the guess.
+
+**A square nobody colored** is background only where Vision said background too. Otherwise it is
+left out: a person marking rings may not have colored the cap.
+
+**Two people on one photo**, square by square: a coarser name backs a finer one (spore surface
+backs gills). Otherwise the heavier side wins and counts by how much it wins by; an even split is
+left out. Not coloring a square is never a vote.
+
+**Scored on** photos neither detector trained on: Steve's other 40 marked photos of the set and 1
+observation in 5 of the round (a fixed hash of the observation, so all its photos go together
+and it stays held back in later rounds). Only colors a person with full weight made themselves
+are scored against. Per part: the share of marked spots (clicks and drag points) named right,
+and of the squares Vision calls the part, the share that are; without the second, a detector
+calling every stem "base" looks good on bases.
+
+**Too few to tell:** under 8 photos or 15 spots. Otherwise Better or Worse only when the 95%
+range of the change, over photos drawn again, stays on one side of zero.
+
+**Five-way check:** about 50 photos leave about 10 held back, too few for rings and bases. So
+four more detectors are trained the same way, each without a different fifth, and every usable
+photo of the round is scored by the one that never saw it. It tests the recipe, not the exact
+file, so it has its own line.
+
+**The report page** ("Round report" on the round bar, `/feedback?tab=parts&report=1`) shows
+those figures, held-back round photos before and after (the best change, then the worst; check
+photos are never pictured, which would give them away), what the viewer fixed (nobody else's
+name or numbers), and the next part to color. With no finished round it says so. `--test` puts
+a "Test data" banner on it.
+
 ## Code
 
 - `src/mycomap_vision/color_parts.py`: sets, parts, groups and their buttons, click format, the mask ladder, grading,
   the check score, the pool and answers files, and the store.
 - `src/mycomap_vision/color_parts_sam.py`: SAM on CPU (lazy load, embedding cache, idle unload).
 - `src/mycomap_vision/color_parts_api.py`: the routes, registered by `api.create_app`.
-- `web/src/pages/ColorParts.tsx`, `web/src/lib/colorParts.ts`: the tab.
+- `src/mycomap_vision/color_parts_round.py`: copying the colorings, the retrain, scoring and the
+  round report's file (`tests/test_color_parts_round.py`).
+- `web/src/pages/ColorParts.tsx`, `web/src/lib/colorParts.ts`: the tab;
+  `web/src/pages/ColorPartsReport.tsx`: the round report.
 - Tests: `tests/test_color_parts.py` (ladder, grading, score, store, pool filters),
   `tests/test_color_parts_api.py` (routes and the staff gate over the real app, SAM faked),
   `tests/test_color_parts_sam.py` (CPU only, idle unload), `web/src/lib/colorParts.test.ts`.
 
 ## Not in this version
 
-Levels, streaks, the round report and retrain-on-fill, two people per photo, a part head
+Levels, streaks, a retrain that starts by itself, asking two people for each photo, a part head
 trained to choose only among a group's parts, the free-sequencing reward (on hold), a phone
 layout, and live guesses for photos without features.

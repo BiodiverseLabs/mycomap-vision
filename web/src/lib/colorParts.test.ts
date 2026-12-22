@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { PartsGroup, PartsGuess, PartsSaved } from "./api";
+import type { PartsGroup, PartsGuess, PartsReport, PartsReportRow, PartsSaved, PartsVerdict } from "./api";
+import { fixesLine, nextLine, pct, pictureLine, reportDate, reportHeadline, reportParam, scoredLine, weightLine } from "./colorParts";
 import { addClick, addStroke, strokePoints, MAX_STROKE_POINTS, checkRowText, fillLine, groupLabels, groupNote, groupOf, guessLine, guessPixels,
          norm, PART_OF_CODE, stepFill, switchGroup, undo, saveMessage, type Clicks } from "./colorParts";
 
@@ -150,4 +151,60 @@ test("the guess line names found parts as the server does, in the photo's group'
     not_found: ["other_hymenium"], model: "head" };
   assert.equal(guessLine(cup, { cap: "Outer surface", fungus: "Not sure", other_hymenium: "Inner surface" }),
                "Vision's guess: Outer surface 80% sure (1 square) · Fungus (part unsure) 55% sure (1 square) · no inner surface found.");
+});
+
+const row = (label: string, verdict: PartsVerdict): PartsReportRow =>
+  ({ part: label.toLowerCase(), label, color: "#000", photos: 9, squares: 20, before: 0.5, after: 0.6, verdict,
+     cross: { photos: 0, squares: 0, before: null, after: null, verdict: "too few" } });
+const report = (parts: PartsReportRow[], more = {}) => ({ parts, ...more }) as unknown as PartsReport;
+
+test("the report's headline always says what got worse and what can't be told", () => {
+  assert.equal(reportHeadline(report([row("Cap", "better"), row("Gills", "worse"), row("Ring", "too few"), row("Base", "too few")])),
+    "Vision got better at cap and worse at gills. Too few photos to tell on ring and base.");
+  assert.equal(reportHeadline(report([row("Cap", "worse"), row("Gills", "same")])), "Vision got worse at cap.");
+  assert.equal(reportHeadline(report([row("Cap", "same")])), "No clear change this round.");
+  assert.equal(reportHeadline(report([row("Ring", "too few"), row("Base", "too few")])),
+    "Too few photos to say whether Vision changed.");
+  const base = row("Base", "too few");
+  base.cross.verdict = "better";
+  assert.equal(reportHeadline(report([row("Ring", "too few"), base])),
+    "Vision got better at base (five-way check). Too few photos to tell on ring.");
+  // Finding every base by calling half the photo base is not "better at base".
+  base.called_after = { squares: 200, right: 0.29 };
+  assert.equal(reportHeadline(report([row("Cap", "same"), base])),
+    "Vision finds base (five-way check) more often, but most of what it calls that is something else.");
+  assert.equal(reportHeadline(report([row("Cap", "better"), base])),
+    "Vision got better at cap. Vision finds base (five-way check) more often, but most of what it calls that is something else.");
+});
+
+test("a share with nothing behind it reads as none, never 0%", () => {
+  assert.equal(pct(null), "none");
+  assert.equal(pct(0), "0%");
+  assert.equal(pct(0.625), "63%");
+});
+
+test("the report says which photos were scored, whose colors counted, and the fixes", () => {
+  const all = scoredLine(report([], { scored: { gold: 40, round: 12, cross: 57 } }));
+  assert.match(all, /^At the spots people marked on 40 photos marked by MycoMap staff and 12 of this round's photos, none of which/);
+  assert.match(all, /all 57 usable photos/);
+  assert.doesNotMatch(scoredLine(report([], { scored: { gold: 40, round: 0, cross: 0 } })), /five-way|this round's/);
+  assert.equal(weightLine({ full: 2, part: 1, none: 0 }),
+    "By check photos, 2 people's colors counted fully and 1 person's colors counted for less.");
+  assert.equal(weightLine({ full: 0, part: 0, none: 0 }), "");
+  assert.equal(fixesLine("you", [{ label: "Ring", photos: 8 }, { label: "Base / volva", photos: 5 }]),
+    "Parts Vision had missed that you marked: ring on 8 and base / volva on 5.");
+  assert.equal(fixesLine("you", []), "You marked no part Vision had missed.");
+  assert.equal(pictureLine({ spots: 1, right_before: 0, right_after: 1 }), "0 of 1 marked spot right before, 1 after");
+});
+
+test("the next target says why it was picked", () => {
+  assert.match(nextLine({ part: "ring", label: "Ring", why: "too few", marked_photos: 1, scored_photos: 2 }),
+    /marked on 1 photo of the round, and only 2 photos could test it/);
+  assert.match(nextLine({ part: "stem", label: "Stem", why: "lowest", after: 0.41, marked_photos: 9, scored_photos: 20 }), /41% of the time/);
+});
+
+test("a report's date is Eastern time, and ?report=1 opens it", () => {
+  assert.equal(reportDate("2026-12-22T03:30:00Z"), "December 21, 2026");
+  assert.equal(reportParam("?tab=parts&report=1"), true);
+  assert.equal(reportParam("?tab=parts"), false);
 });

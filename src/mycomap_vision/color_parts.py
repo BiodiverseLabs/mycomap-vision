@@ -1109,11 +1109,14 @@ class Store:
             return [(float(m), int(t)) for m, t in self.conn.execute(
                 "select matched, total from check_results where user_id = ?", (user_id,))]
 
-    def set_stats(self, set_code: str) -> dict:
+    def set_stats(self, set_code: str, since: str | None = None) -> dict:
+        """The round so far: photos colored and by how many, first saved after `since` (when the
+        last finished round ended)."""
         with self.lock:
             photos, people = self.conn.execute(
                 "select count(distinct photo_key), count(distinct user_id) from colorings "
-                "where set_code = ? and status != 'skipped'", (set_code,)).fetchone()
+                "where set_code = ? and status != 'skipped' and created_at > ?",
+                (set_code, since or "")).fetchone()
         return {"colored": photos, "people": people}
 
     def user_stats(self, user_id: str, set_code: str) -> dict:
@@ -1152,7 +1155,13 @@ class Store:
         return out
 
 
+def default_model(data: Path) -> Path:
+    """The part detector in use: the 12/18 retrain, stem and hymenium strict."""
+    return data / "sae-parts" / "head_nogrid_strict-hymenium-stem" / "model.pt"
+
+
 def add_commands(sub) -> None:
+    from . import color_parts_round
     p = sub.add_parser("color-parts", help="Color the parts: build a set's pool and known "
                                            "answers, export colorings (color_parts.py)")
     csub = p.add_subparsers(dest="action", required=True)
@@ -1167,14 +1176,17 @@ def add_commands(sub) -> None:
     q = csub.add_parser("export", help="every person's colorings as marks.json files")
     q.add_argument("out", help="the folder to write <user>.marks.json files to")
     q.add_argument("--store", help="default color-parts.sqlite beside human-feedback.sqlite")
+    color_parts_round.add_commands(csub)
 
 
 def run_cli(args, out=print) -> int:
+    if args.action in ("retrain", "copy-store"):
+        from . import color_parts_round
+        return color_parts_round.run_cli(args, out)
     if args.action == "build":
         data = Path(args.data)
         dest = Path(args.out) if args.out else (default_dir(data / "manifest.sqlite"))
-        model = Path(args.model) if args.model else (
-            data / "sae-parts" / "head_nogrid_strict-hymenium-stem" / "model.pt")
+        model = Path(args.model) if args.model else default_model(data)
         build_pool(data / SET_BY_CODE[args.set].folder, args.set, model,
                    data / "research-releases" / "v1" / "release.sqlite",
                    data / "research-releases" / "v1-test" / "release.sqlite",
