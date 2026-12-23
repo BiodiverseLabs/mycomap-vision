@@ -143,6 +143,18 @@ def test_the_body_names_the_top_two_species_and_vision_s_top_three_per_rank():
     assert fc.request_body(RUN, "u-9")["org_user_id"] == "u-9"
 
 
+def test_the_body_says_which_species_a_rating_counts_even_without_an_answer():
+    # A website run's result has no `answer`; its recommendation called every species unsure.
+    run = json.loads(json.dumps(RUN))
+    result = run["models"][0]["result"]
+    assert fc.request_body(run, None)["vision"]["ratingSpecies"] is None, "41% against 20%"
+    del result["answer"]
+    result["ranks"]["species"][0]["confidence"] = 0.72
+    vision = fc.request_body(run, None)["vision"]
+    assert vision["ratingSpecies"] == "Russula sp. 'CA23'" and vision["answerRank"] is None
+    assert fc.request_body({**run, "photos": 1}, None)["vision"]["ratingSpecies"] is None, "one photo"
+
+
 def test_not_a_fungus_or_no_place_asks_nothing():
     gone = json.loads(json.dumps(RUN))
     gone["models"][0]["result"]["gate"]["verdict"] = "not_fungus"

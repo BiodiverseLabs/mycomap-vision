@@ -14,8 +14,11 @@ genus settled at 0.70 (2026-10-11), and a species also settled on its lead over 
 runner-up: at 0.50 with the runner-up below 0.20 (2026-10-18), then at any chance with a
 30-point lead (2026-12-20), its own genus at 0.70 (2026-12-21).
 
-The mobile app's Vision card ("likely") and mycomap.org's collection importance read
-Vision's own `confident`/`answer`, so they follow. A withheld chance (None) is never settled.
+The mobile app's Vision card ("likely") reads Vision's own `confident`/`answer`, so it
+follows. mycomap.org's collection importance rates a find High when Vision isn't sure of its
+species, so it reads `rating_species` instead: the species the rule before 2026-12-22 named.
+Raising the bar for showing a species then doesn't raise every rating (Steve, 2026-12-22).
+A withheld chance (None) is never settled.
 """
 
 from __future__ import annotations
@@ -38,6 +41,48 @@ def settled(rank: str, top: float | None, photos: int | None = None) -> bool:
     if rank == "species" and photos == 1:
         return top >= ONE_PHOTO_SPECIES_MIN
     return top >= SETTLED_AT[rank]
+
+
+# The species rule from 2026-12-20/21, kept for ratings only (rating_species).
+RATING_SPECIES_AT = 0.70
+RATING_LEAD_MIN = 0.30
+RATING_LEAD_GENUS_MIN = 0.70
+# Chances are floats: 0.62 - 0.32 is 0.2999...; a lead this close to the line counts as on it.
+_LEAD_EPS = 1e-9
+
+
+def _candidates(result: dict, rank: str) -> list[dict]:
+    """A rank's names with a chance: the ranking's, then its likely set's."""
+    likely = ((result.get("likely") or {}).get(rank) or {}).get("names") or []
+    return [c for c in [*((result.get("ranks") or {}).get(rank) or []), *likely]
+            if c.get("name") and c.get("confidence") is not None]
+
+
+def rating_species(result: dict) -> dict | None:
+    """The species a rating may count this find as (`{name, confidence}`), or None: the top
+    species at RATING_SPECIES_AT, or leading every other by RATING_LEAD_MIN with its own genus
+    at RATING_LEAD_GENUS_MIN; ONE_PHOTO_SPECIES_MIN from one photo. As with the answer, only
+    when the photos show a fungus, and never a species far from its known records. It is not
+    Vision's answer and is never shown as one."""
+    gate = result.get("gate")
+    if gate is not None and gate.get("verdict") != "fungus":
+        return None
+    ranked = (result.get("ranks") or {}).get("species") or []
+    if not ranked or ranked[0].get("confidence") is None:
+        return None
+    top, chance = ranked[0], ranked[0]["confidence"]
+    if (top.get("place") or {}).get("far_from_known") is True:
+        return None
+    if result.get("photos") == 1:
+        ok = chance >= ONE_PHOTO_SPECIES_MIN
+    else:
+        others = [c["confidence"] for c in _candidates(result, "species") if c["name"] != top["name"]]
+        genus = [c["confidence"] for c in _candidates(result, "genus")
+                 if c["name"] == top["name"].split(" ", 1)[0]]
+        ok = chance >= RATING_SPECIES_AT or (
+            max(genus, default=0.0) >= RATING_LEAD_GENUS_MIN
+            and chance - max(others, default=0.0) >= RATING_LEAD_MIN - _LEAD_EPS)
+    return {"name": top["name"], "confidence": chance} if ok else None
 
 
 def rule() -> dict:

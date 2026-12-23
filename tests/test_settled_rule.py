@@ -84,6 +84,43 @@ def test_the_hint_never_calls_a_clear_leader_close_to_the_next():
     assert "A a isn't certain enough to name." in hint and "close" not in hint and "A b" not in hint
 
 
+def rated(species, genus=(("Deconica", 0.9),), **kw):
+    got = settled.rating_species({"ranks": {"species": names(species), "genus": names(genus)},
+                                  "gate": {"verdict": "fungus"}, **kw})
+    return got and got["name"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["why"][:50] for c in CASES])
+def test_a_species_answer_is_always_the_species_a_rating_counts(case):
+    r = apiv1.mark_confident(as_result(case))
+    if (r["answer"] or {}).get("rank") == "species":
+        assert r["rating_species"] == {k: r["answer"][k] for k in ("name", "confidence")}
+
+
+def test_a_rating_keeps_the_species_line_from_before_the_higher_bars():
+    m, i = "Deconica montana", "Deconica inquilina"
+    assert rated([(m, 0.70), (i, 0.25)]) == m, "70% outright"
+    assert rated([(m, 0.70), (i, 0.25)], genus=(("Deconica", 0.4),)) == m, "and then no genus line"
+    assert rated([(m, 0.49), (i, 0.02)]) == m, "a 47-point lead"
+    assert rated([(m, 0.62), (i, 0.32)]) == m, "exactly 30 points, despite float error"
+    assert rated([(m, 0.62), (i, 0.33)]) is None, "29 points"
+    assert rated([(m, 0.49), (i, 0.02)], genus=(("Deconica", 0.69),)) is None, "its genus under 70%"
+    assert rated([(m, 0.49), (i, 0.02)], genus=(("Psilocybe", 0.9),)) is None, "another genus"
+    assert rated([(m, 0.60)], likely={"species": {"names": names([(m, 0.60), (i, 0.31)])}}) is None, \
+        "the runner-up is read from the likely set too"
+
+
+def test_a_rating_counts_no_species_where_the_answer_could_not():
+    m = "Deconica montana"
+    assert rated([(m, 0.89)], photos=1) is None and rated([(m, 0.90)], photos=1) == m
+    for verdict in ("unsure", "not_fungus"):
+        assert rated([(m, 0.99)], gate={"verdict": verdict}) is None
+    far = {"ranks": {"species": [{"name": m, "confidence": 0.99, "place": {"far_from_known": True}}]}}
+    assert settled.rating_species(far) is None
+    assert settled.rating_species({"ranks": {"species": [{"name": m, "confidence": None}]}}) is None
+    assert settled.rating_species({"ranks": {}}) is None
+
+
 def test_the_models_doc_states_the_rule_and_keeps_confident_at():
     [model] = apiv1.models_doc({"name": "MycoMap Vision"}, {}, {}, {})["models"]
     assert model["confident_at"] == 0.80

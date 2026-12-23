@@ -52,6 +52,7 @@ ANSWER_EXAMPLE = {
     "gate": {"verdict": "fungus", "message": None, "left_out": [],
              "photos": [{"verdict": "fungus", "p_fungus": 0.98, "message": None}]},
     "answer": {"rank": "genus", "name": "Amanita", "confidence": 0.91},
+    "rating_species": None,
     "confidence_withheld": False,
     "species_url": "https://mycomap.org/species/Amanita%20muscaria",
     "ranks": {
@@ -377,6 +378,7 @@ def outline(enabled: dict[str, bool]) -> dict:
             {"id": "answer", "title": "The answer", "blocks": [
                 {"type": "table", "columns": ["Field", "What it is"], "rows": [
                     ["`answer`", "Vision's answer in one line: the most precise rank it is confident at (`{rank, name, confidence}`), or `null` when it isn't confident even at family."],
+                    ["`rating_species`", "`{name, confidence}` or `null`: the species a score or rating may count the find as, on a lower line than `answer` (0.70, or a 0.30 lead with its genus at 0.70). It is not Vision's answer: don't show it as one."],
                     ["`ranks`", "The top candidates at species, genus, family, order, class and phylum, combining all the photos. Order and above have names and scores but no confidence yet."],
                     ["`confidence`", "How likely the name is to be right, from 0 to 1. Calibrated on the validation split of MycoMap's frozen dataset release v1 (DNA-verified records the model did not learn from), and fitted again when a new model or release is built; `model.calibrated_on` gives the date. A species stands only as far as its DNA-verified references carry it (Steve, 2026-11-29): one with a single reference record never reads above 0.49, and each band of reference counts is scaled to what that band actually gets right on held-out records. `null` when it can't be stated (see `gate`)."],
                     ["`confident`", f"`true` for a rank's top name when the photos show a fungus and the name is settled: its confidence is at least {SPECIES_AT:.2f} at species, {GENUS_AT:.2f} at genus and {FAMILY_AT:.2f} at family (Steve, 2026-12-22; before that 0.70 at every rank, and a species also stood on a 0.30 lead over the next one). Never a species whose nearest DNA-verified record is far from the find (its `place.far_from_known`): there the genus or family is the answer. From one photo, a species is `confident` only at a confidence of 0.90 or more. `GET /models` states the rule as `confident_rule`. Confident answers are calibrated on v1's validation split, whose photos are DNA-verified records' own; expect fewer of them with field photos."],

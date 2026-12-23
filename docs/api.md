@@ -438,6 +438,13 @@ model's result, not a `results` list.
     of 0.30 (2026-12-20) and its own genus at 0.70 (2026-12-21). `confident_rule.species`
     no longer has `lead_at_least` or `lead_needs_genus`. Species and genus names are now
     `confident` less often, and never where they weren't before.
+  - **`rating_species`** (top level, since 2026-12-22): `{"name", "confidence"}` or `null`,
+    the species a rating may count the find as (settled.rating_species). It keeps the
+    2026-12-21 line: `confidence` ≥ 0.70, or at least 0.30 above every other species with its
+    own genus at 0.70; 0.90 from one photo; only when the gate says `fungus`, and never a
+    species `far_from_known`. mycomap.org's collection importance reads it, because it rates a
+    find High when Vision isn't sure of the species. It is not Vision's answer and is never
+    shown as one. Whenever `answer` is a species, this is the same species.
   - Since 2026-11-29 (Steve): a species is never `confident` when its place cue says
     `far_from_known` (its nearest DNA-verified record is over 300 km from the find, where a
     top answer was right under a third of the time); the genus or family is then the

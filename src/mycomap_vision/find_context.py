@@ -22,6 +22,7 @@ import time
 from typing import Callable
 
 from . import config
+from .settled import rating_species
 
 ENDPOINT = "/api/vision/find-context"
 TIMEOUT = 8.0
@@ -66,6 +67,9 @@ def request_body(run: dict, owner_id: str | None) -> dict | None:
                             **({"score": float(score)} if score is not None else {})})
         return out
     answer = result.get("answer") or {}
+    # A website run's result carries no `answer`, so this is what tells mycomap.org which
+    # species the find counts as; null says none does.
+    counts_as = rating_species({**result, "photos": run.get("photos") or result.get("photos")})
     body = {
         "latitude": round(float(lat), 1), "longitude": round(float(lng), 1),
         "names": names,
@@ -74,6 +78,7 @@ def request_body(run: dict, owner_id: str | None) -> dict | None:
                    "answerRank": answer.get("rank") if answer.get("rank") in
                    {"species", "genus", "family"} else None,
                    "answerName": answer.get("name"),
+                   "ratingSpecies": counts_as["name"] if counts_as else None,
                    "gateVerdict": gate if gate in {"fungus", "unsure"} else None},
     }
     if owner_id:

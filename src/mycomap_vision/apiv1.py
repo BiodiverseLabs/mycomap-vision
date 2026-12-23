@@ -29,7 +29,7 @@ from typing import Callable
 
 from fastapi.responses import JSONResponse
 
-from .settled import GENUS_AT, SETTLED_RANKS, settled
+from .settled import GENUS_AT, SETTLED_RANKS, rating_species, settled
 from .settled import rule as confident_rule
 
 PREFIX = "/api/v1/"
@@ -313,7 +313,8 @@ CONFIDENT_RANKS = SETTLED_RANKS     # coarse to fine
 
 
 def mark_confident(result: dict) -> dict:
-    """Adds `confident` to every candidate and the top-level `answer` (docs/api.md §4).
+    """Adds `confident` to every candidate, the top-level `answer` and `rating_species`
+    (settled.rating_species: for ratings, never shown as the answer) (docs/api.md §4).
     A rank's top name is confident when the find is a fungus by the gate (or the gate
     didn't run) and it is settled (settled.py: each rank's own bar), and never a species far
     from every DNA record of it (its place cue's `far_from_known`).
@@ -337,6 +338,7 @@ def mark_confident(result: dict) -> dict:
             answer = {"rank": rank, "name": cands[0]["name"],
                       "confidence": cands[0]["confidence"]}
     result["answer"] = answer
+    result["rating_species"] = rating_species(result)
     return result
 
 
