@@ -6,17 +6,11 @@
 import { RANKS, type Candidate, type ConfusedWith, type IdentifyResult, type PlaceCue, type Rank } from "@/lib/api";
 import { coverageWords } from "@/lib/publicView";
 
-/** A rank counts as settled when its top name reaches this calibrated chance (Steve,
- *  2026-10-11). */
-export const SETTLED = 0.7;
-/** A species also counts as settled when it leads the runner-up species by this, at any
- *  chance (Steve, 2026-12-20; was 50% with the runner-up below 20%, 2026-10-18). */
-export const SPECIES_LEAD_MIN = 0.3;
-/** A species settled by its lead alone needs its own genus at this or more (Steve,
- *  2026-12-21; settled.py). */
-export const SPECIES_LEAD_GENUS_MIN = 0.7;
-/** Chances are floats: 0.62 - 0.32 is 0.2999...; a lead this close to the line is on it. */
-const LEAD_EPS = 1e-9;
+/** The calibrated chance a rank's top name needs to count as settled: species and genus from
+ *  2026-12-22, family from 2026-10-11 (Steve; settled.py). */
+export const SPECIES_AT = 0.85;
+export const GENUS_AT = 0.8;
+export const FAMILY_AT = 0.7;
 /** From one photo a species is settled only at this (Steve, 2026-11-29; settled.py). */
 export const ONE_PHOTO_SPECIES_MIN = 0.9;
 
@@ -24,17 +18,11 @@ export const ONE_PHOTO_SPECIES_MIN = 0.9;
  * Whether a rank's top name is settled: the one rule behind the headline. The server holds
  * the same rule (settled.py) for the API's `confident` flags and its "the genus looks
  * settled" hint; tests/data/settled_rule_cases.json is the case table both are tested on.
- * `runnerUp`: the best other name's chance at that rank, null when there is none (the lead
- * is then `top` itself). `genus`: for a species, its own genus's chance (genusChance); when
- * it is not known a lead alone never settles the species.
  */
-export function isSettled(rank: Rank, top: number | null, runnerUp: number | null, photos?: number | null,
-  genus?: number | null): boolean {
-  if (rank === "species" && photos === 1 && top != null) return top >= ONE_PHOTO_SPECIES_MIN;
+export function isSettled(rank: Rank, top: number | null, photos?: number | null): boolean {
   if (top == null) return false;
-  if (top >= SETTLED) return true;
-  return rank === "species" && genus != null && genus >= SPECIES_LEAD_GENUS_MIN
-    && top - (runnerUp ?? 0) >= SPECIES_LEAD_MIN - LEAD_EPS;
+  if (rank === "species") return top >= (photos === 1 ? ONE_PHOTO_SPECIES_MIN : SPECIES_AT);
+  return top >= (rank === "genus" ? GENUS_AT : FAMILY_AT);
 }
 
 /** At most this many names are listed as still in play. */
@@ -75,24 +63,6 @@ function top(r: Result, rank: Rank): Named | null {
   return c ? { rank, name: c.name, confidence: c.confidence, place: c.place, confused_with: c.confused_with } : null;
 }
 
-/** The best chance of any name other than `name` at a rank, in its ranking or likely list. */
-function runnerUp(r: Result, rank: Rank, name: string): number | null {
-  const others = [...(r.ranks[rank] ?? []), ...(r.likely?.[rank]?.names ?? [])]
-    .filter((c) => c.name !== name && c.confidence != null)
-    .map((c) => c.confidence as number);
-  return others.length ? Math.max(...others) : null;
-}
-
-/** The chance of a species' own genus (its name's first word) in the genus ranking or likely
- *  list; null when it is in neither (settled.py genus_chance). */
-export function genusChance(r: Result, species: string): number | null {
-  const genus = species.split(" ")[0];
-  const found = [...(r.ranks.genus ?? []), ...(r.likely?.genus?.names ?? [])]
-    .filter((c) => genus && c.name === genus && c.confidence != null)
-    .map((c) => c.confidence as number);
-  return found.length ? Math.max(...found) : null;
-}
-
 /** Names worth considering at a rank: its likely list, else the ranking's top few. */
 function contenders(r: Result, rank: Rank): Named[] {
   const likely = r.likely?.[rank]?.names;
@@ -120,8 +90,7 @@ export function answerFor(r: Result, gate: { notFungus: boolean; withheld: boole
   if (!tops.some(Boolean)) return null;
   // A species far from every DNA record of it is never the headline (Steve, 2026-11-29; the
   // API's answer follows the same rule: apiv1.mark_confident).
-  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, runnerUp(r, t.rank, t.name), r.photos,
-      t.rank === "species" ? genusChance(r, t.name) : null)
+  const at = tops.findIndex((t) => t != null && isSettled(t.rank, t.confidence, r.photos)
     && !(t.rank === "species" && t.place?.far_from_known === true));
   const headline = at >= 0 ? tops[at] : null;
   const headlineRank = headline?.rank;
@@ -224,13 +193,13 @@ export function usesPlace(methods: string[]): boolean {
 
 /**
  * The server's hints for the answer box. Its "the genus looks settled, but A and B are
- * close" opening repeats the box's "species not settled" line, so only the advice after it
- * stays.
+ * close" (or "but A isn't certain enough to name") opening repeats the box's "species not
+ * settled" line, so only the advice after it stays.
  */
 export function boxHints(hints: string[], speciesInPlay: boolean): string[] {
   if (!speciesInPlay) return hints;
   return hints.map((h) => {
-    const m = /^The genus looks settled, but .+? are close\.\s+(.+)$/s.exec(h);
+    const m = /^The genus looks settled, but .+?(?: are close| isn't certain enough to name)\.\s+(.+)$/s.exec(h);
     return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : h;
   });
 }

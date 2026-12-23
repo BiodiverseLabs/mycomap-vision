@@ -78,9 +78,9 @@ test("a number the server doesn't send is left out, never made up", () => {
 
 test("the example shows the run's own answer, at the finest rank it settles", () => {
   const v = exampleView(EXAMPLE_RUN)!;
-  assert.deepEqual(v.headline, { rank: "species", name: "Laetiporus sulphureus", chance: "80%" });
+  assert.deepEqual(v.headline, { rank: "species", name: "Laetiporus sulphureus", chance: "88%" });
   assert.deepEqual(v.above.map((n) => [n.rank, n.name, n.chance]), [["genus", "Laetiporus", "100%"], ["family", "Laetiporaceae", "100%"]]);
-  assert.deepEqual(v.ranks.map((n) => [n.rank, n.chance]), [["family", "100%"], ["genus", "100%"], ["species", "80%"]]);
+  assert.deepEqual(v.ranks.map((n) => [n.rank, n.chance]), [["family", "100%"], ["genus", "100%"], ["species", "88%"]]);
   assert.equal(v.href, "/r/AAAAAAAAAAAAAAAA", "a link to the full result");
   assert.deepEqual(v.source, { label: "iNaturalist 91443365", url: "https://www.inaturalist.org/observations/91443365" });
   assert.equal(v.count, 3);

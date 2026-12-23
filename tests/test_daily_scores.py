@@ -1333,12 +1333,12 @@ def answer_with(species: list[tuple[str, float]], genus: list[tuple[str, float]]
 def test_the_report_says_how_often_each_rule_calls_the_top_name_and_how_often_it_is_right(conn, store):
     add(conn, [{"n": str(k), "name": "A x", "day": "2026-11-23", "route": MANUAL} for k in range(71, 77)])
     answers = {
-        # Settled outright (0.72) but not "sure" (the next is 0.27): right.
-        "71": answer_with([("A x", 0.72), ("B y", 0.27)], [("A", 0.95), ("B", 0.03)]),
-        # Both rules (0.60, next 0.10): right.
-        "72": answer_with([("A x", 0.60), ("B y", 0.10)], [("A", 0.90), ("B", 0.05)]),
+        # Settled (0.88) but not "sure" (the next is 0.27): right.
+        "71": answer_with([("A x", 0.88), ("B y", 0.27)], [("A", 0.95), ("B", 0.03)]),
+        # Both rules (0.86, next 0.10): right.
+        "72": answer_with([("A x", 0.86), ("B y", 0.10)], [("A", 0.90), ("B", 0.05)]),
         # Both rules: wrong.
-        "73": answer_with([("B y", 0.55), ("A x", 0.10)], [("B", 0.80), ("A", 0.10)]),
+        "73": answer_with([("B y", 0.90), ("A x", 0.10)], [("B", 0.80), ("A", 0.10)]),
         # Neither at species; sure of the genus only (0.60, next 0.15), and settled at genus? no.
         "74": answer_with([("A x", 0.40), ("B y", 0.30)], [("A", 0.60), ("B", 0.15)]),
         # Neither at species; the genus at 0.65 with the next at 0.25: neither rule at genus.
@@ -1350,7 +1350,7 @@ def test_the_report_says_how_often_each_rule_calls_the_top_name_and_how_often_it
     got = ds.report(store, V2, frozenset())["decisions"]
     sp, ge = got["species"], got["genus"]
     assert (sp["settled"]["n"], sp["settled"]["decided"], sp["settled"]["right"]) == (6, 3, 2)
-    assert (sp["sure"]["decided"], sp["sure"]["right"]) == (2, 1), "0.72 next 0.27 is settled, not sure"
+    assert (sp["sure"]["decided"], sp["sure"]["right"]) == (2, 1), "0.88 next 0.27 is settled, not sure"
     assert sp["sure"]["precision"] == 0.5 and sp["settled"]["share"] == 0.5
     assert (ge["settled"]["decided"], ge["settled"]["right"]) == (3, 2)
     assert (ge["sure_not_species"]["decided"], ge["sure_not_species"]["right"]) == (2, 2)

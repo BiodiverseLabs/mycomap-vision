@@ -38,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from . import apiv1
 from .guards import photo_formats
-from .settled import genus_chance, runner_up, settled
+from .settled import settled
 
 SITE_NAME = "MycoMap Vision"
 # Steve's pick, 2026-10-20 ("ID fungi not fungus ID"; then tagline A, not "community votes").
@@ -151,12 +151,7 @@ def headline(result: dict | None) -> Headline:
     for rank, c in tops:
         if not c:
             continue
-        other = runner_up(c["name"], (result.get("ranks") or {}).get(rank) or [],
-                          ((result.get("likely") or {}).get(rank) or {}).get("names") or [])
-        genus = (genus_chance(c["name"], (result.get("ranks") or {}).get("genus") or [],
-                              ((result.get("likely") or {}).get("genus") or {}).get("names") or [])
-                 if rank == "species" else None)
-        if settled(rank, c.get("confidence"), other, None, genus):
+        if settled(rank, c.get("confidence")):
             return Headline("settled", rank, c["name"], c.get("confidence"))
     family = _top(result, "family")
     if family:

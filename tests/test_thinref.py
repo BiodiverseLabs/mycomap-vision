@@ -1,6 +1,5 @@
 """A species' chance as far as its references carry it (thinref.py; Steve, 2026-11-29):
-a single-reference species never reads above 0.49 (since 2026-12-20 it is the answer only
-when it leads the next species by 30 points, settled.py); each
+a single-reference species never reads above 0.49, so it is never the answer; each
 reference band's chances are scaled by a factor fitted on held-out records; and the
 comparison that fits the temperatures fits those factors too. Synthetic models only."""
 
@@ -68,9 +67,8 @@ def identifier(conn, tmp_path):
     return ident, np.asarray(vecs[[3, 4, 5]], dtype=np.float32)          # B y's photos
 
 
-def test_a_species_with_one_reference_is_capped_and_is_the_headline_only_with_a_30_point_lead(conn, tmp_path):
-    # Steve, 2026-12-20 ("Yes, name it"): Entoloma sp. 'IA01', capped at 49% on one reference
-    # with the next species at 2%, is the answer. The cap stays; the lead rule decides.
+def test_a_species_with_one_reference_is_capped_and_never_the_headline(conn, tmp_path):
+    # The cap (49%) is under the species bar (settled.py, Steve 2026-12-22), whatever the lead.
     ident, query = identifier(conn, tmp_path)
     before = ident.identify_vectors(query)["ranks"]["species"][0]
     assert before["name"] == "B y" and before["confidence"] > 0.49, before
@@ -80,11 +78,8 @@ def test_a_species_with_one_reference_is_capped_and_is_the_headline_only_with_a_
     top = after["ranks"]["species"][0]
     assert top["name"] == "B y" and top["confidence"] == 0.49 and top["reference_records"] == 1
     marked = apiv1.mark_confident({**after, "gate": {"verdict": "fungus"}})
-    assert marked["answer"] == {"rank": "species", "name": "B y", "confidence": 0.49}, \
-        "capped at 0.49 with no other species close: the answer"
-    close = {**after, "gate": {"verdict": "fungus"},
-             "ranks": {**after["ranks"], "species": [dict(top), {"name": "C z", "confidence": 0.2}]}}
-    assert (apiv1.mark_confident(close)["answer"] or {}).get("rank") != "species", "29 points: not"
+    assert (marked["answer"] or {}).get("rank") != "species"
+    assert not marked["ranks"]["species"][0]["confident"]
 
 
 def test_a_fitted_band_factor_scales_the_species_chances_in_the_answer(conn, tmp_path, monkeypatch):

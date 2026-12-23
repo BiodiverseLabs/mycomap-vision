@@ -58,7 +58,7 @@ test("the example result is labelled at the top and links to the real run", () =
   assert.match(t, /Open the full result/);
   assert.match(t, /iNaturalist 91443365 · photos Tom Norton \(CC BY\)/);
   // It names the model that gave it (every answer is associated with a model).
-  assert.match(t, /Likely species from MycoMap Vision Laetiporus sulphureus 80%/);
+  assert.match(t, /Likely species from MycoMap Vision Laetiporus sulphureus 88%/);
   assert.match(t, /From these 3 photos · Genus Laetiporus 100% · Family Laetiporaceae 100%/);
 });
 

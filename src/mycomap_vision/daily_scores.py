@@ -999,8 +999,8 @@ def _three(rows: list[dict]) -> dict:
 
 
 # The collection rules' "sure" (mycomap.org collectionImportance visionSureness): the top name
-# at least SURE_TOP and the next strictly below SURE_NEXT, at any rank. Unlike the settled
-# rule there is no outright clause: a top name at 0.72 with the next at 0.27 is not sure.
+# at least SURE_TOP and the next strictly below SURE_NEXT, at any rank. The settled rule
+# reads the top name alone: at 0.88 with the next at 0.27 it is settled, not sure.
 SURE_TOP = 0.50
 SURE_NEXT = 0.20
 
@@ -1061,22 +1061,14 @@ def decisions(rows: list[dict]) -> dict:
     """How often a rule calls the top name, and how often it is then right (Steve,
     2026-11-29), from the frozen answers alone:
       settled  Vision's answer headline and the API's `confident` (settled.py): species at
-               SETTLED_AT outright, or a lead of SPECIES_LEAD_MIN over the next with its
-               own genus at SPECIES_LEAD_GENUS_MIN;
-               genus at SETTLED_AT.
+               SPECIES_AT, genus at GENUS_AT, whatever the rule was on the day.
       sure     the collection rules' (SURE_TOP, next below SURE_NEXT); at genus only for the
                rows not sure at species, as the rules read it.
     Aggregates only."""
-    from .settled import genus_chance, rule, settled
+    from .settled import rule, settled
 
     def is_settled(rank):
-        def check(r):
-            if rank != "species":
-                return settled(rank, *_tops(r, rank))
-            ranks = json.loads(r["ranks_json"] or "{}")
-            top = (ranks.get("species") or [{}])[0].get("name") or ""
-            return settled(rank, *_tops(r, rank), None, genus_chance(top, ranks.get("genus")))
-        return check
+        return lambda r: settled(rank, _tops(r, rank)[0])
 
     def is_sure(rank):
         def check(r):

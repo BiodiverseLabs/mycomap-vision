@@ -26,7 +26,7 @@ export const EXAMPLE_RUN = {
   results: [{
     model: { backbone: "served-model", method: "m" }, reference: { records: 1, species: 1, photos: 1 }, photos: 3,
     ranks: { family: [cand("Laetiporaceae", 0.9999)], genus: [cand("Laetiporus", 0.9998)],
-             species: [cand("Laetiporus sulphureus", 0.8037), cand("Laetiporus cincinnatus", 0.186)] },
+             species: [cand("Laetiporus sulphureus", 0.8837), cand("Laetiporus cincinnatus", 0.106)] },
     specimens: [spec(1, "https://img/s1.jpg"), spec(2, null), spec(3, "https://img/s3.jpg"), spec(4, "https://img/s4.jpg"),
                 spec(5, "https://img/s5.jpg")],
     per_photo: [onItsOwn(0, 1, 0.7737), onItsOwn(1, 1, 0.6847), onItsOwn(2, 2, 0.31)],

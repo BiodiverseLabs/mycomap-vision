@@ -167,9 +167,9 @@ def test_every_example_shows_the_live_model_card():
     assert (first["id"], first["default"]) == ("v2", True)
     assert (second["id"], second["default"]) == ("v1", False)
     assert "beta" not in text, "v2 is the default"
-    assert '"confident_at": 0.7' in models["response"]
-    assert '"lead_at_least": 0.3' in models["response"], "the species rule (2026-12-20)"
-    assert '"lead_needs_genus": 0.7' in models["response"], "its genus at 70% (2026-12-21)"
+    assert '"confident_at": 0.8' in models["response"]
+    assert '"outright": 0.85' in models["response"], "the species bar (2026-12-22)"
+    assert "lead_" not in models["response"], "no lead rule since 2026-12-22"
     assert apidocs.ANSWER_EXAMPLE["model"] == apidocs.LIVE_MODEL
 
 
@@ -181,10 +181,7 @@ def test_the_outline_makes_no_pre_v1_claim_about_calibration_or_the_gate():
     assert "dataset release v1" in rows["confidence"]
     assert "92" not in rows["confident"] and "%" not in rows["confident"]
     assert "calibrated on v1's validation split" in rows["confident"]
-    assert "0.70" in rows["confident"]                       # genus, family, species outright
-    # Species also when leading the next by 0.30 (Steve, 2026-12-20).
-    assert "leading the next species by at least 0.30" in rows["confident"]
-    assert "2026-12-20" in rows["confident"] and "confident_rule" in rows["confident"]
-    # Its own genus then at 0.70 (Steve, 2026-12-21).
-    assert "with its own genus at least 0.70" in rows["confident"] and "2026-12-21" in rows["confident"]
+    # Each rank's own bar (Steve, 2026-12-22).
+    assert "at least 0.85 at species, 0.80 at genus and 0.70 at family" in rows["confident"]
+    assert "2026-12-22" in rows["confident"] and "confident_rule" in rows["confident"]
     assert "below 0.60" in rows["gate"] and "0.70" not in rows["gate"]

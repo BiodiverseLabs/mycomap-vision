@@ -300,7 +300,7 @@ def crossfit(keys, rows, o, finds, rank="species") -> dict:
 
 def cmd_report(args) -> None:
     from mycomap_vision import val_review as vr
-    from mycomap_vision.apiv1 import CONFIDENT_AT
+    from mycomap_vision.val_review import CONFIDENT_AT
     out = Path(args.out)
     rel = release_of(args)
     finds = finds_of(rel)

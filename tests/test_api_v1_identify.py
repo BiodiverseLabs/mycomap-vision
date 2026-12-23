@@ -10,7 +10,7 @@ from test_confusions import A_X, A_X_FIELD, B_Y, all_candidates, species_candida
 from test_models_and_scoreboard import Const, seed_two_species
 from test_signin import HERE, PUBLIC_KEY, good_claims, mint
 
-from mycomap_vision import apiv1
+from mycomap_vision import apiv1, settled
 from mycomap_vision.api import create_app
 from mycomap_vision.embed import embed_photos, photos_to_embed
 from mycomap_vision.signin import SigninError, verify_token
@@ -103,12 +103,12 @@ def test_an_app_token_gets_one_models_answer_with_timing_and_every_rank(conn, tm
     assert res.headers["cache-control"] == "no-store"
 
 
-def test_confident_and_answer_follow_the_70_percent_rule(conn, tmp_path):
+def test_confident_and_answer_follow_each_ranks_bar(conn, tmp_path):
     client = v1_app(conn, tmp_path)
     body = identify(client, bearer(app_token())).json()
     for rank, cands in body["ranks"].items():
         for i, c in enumerate(cands):
-            assert c["confident"] == (i == 0 and c["confidence"] >= 0.70), (rank, c)
+            assert c["confident"] == (i == 0 and c["confidence"] >= settled.SETTLED_AT.get(rank, 2)), (rank, c)
     finest = [r for r in ("species", "genus", "family") if body["ranks"][r][0]["confident"]]
     assert body["answer"] == (None if not finest else
                               {"rank": finest[0], "name": body["ranks"][finest[0]][0]["name"],
@@ -339,14 +339,13 @@ def result_with(conf_species, conf_genus, conf_family, gate=None):
 
 
 def test_answer_is_the_finest_settled_rank():
-    # Species settles at 0.70, or leading the runner-up by 0.30 (Steve, 2026-12-20; the
-    # runner-up here is 0.01); genus and family at 0.70. The full case table is in
-    # test_settled_rule.py.
-    r = apiv1.mark_confident(result_with(0.30, 0.9, 0.99))
+    # Species at 0.85, genus at 0.80, family at 0.70 (Steve, 2026-12-22). The full case table
+    # is in test_settled_rule.py.
+    r = apiv1.mark_confident(result_with(0.84, 0.9, 0.99))
     assert r["answer"] == {"rank": "genus", "name": "A", "confidence": 0.9}
     assert [c["confident"] for c in r["ranks"]["species"]] == [False, False]
-    assert apiv1.mark_confident(result_with(0.31, 0.9, 0.99))["answer"]["rank"] == "species"
-    assert apiv1.mark_confident(result_with(0.3, 0.69, 0.99))["answer"]["rank"] == "family"
+    assert apiv1.mark_confident(result_with(0.85, 0.9, 0.99))["answer"]["rank"] == "species"
+    assert apiv1.mark_confident(result_with(0.3, 0.79, 0.99))["answer"]["rank"] == "family"
     assert apiv1.mark_confident(result_with(0.1, 0.2, 0.3))["answer"] is None
 
 

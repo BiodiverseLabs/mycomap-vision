@@ -4,8 +4,8 @@ paper lane's; the threshold is always passed in there, never read from serving).
 
 Inputs are plain arrays aligned by find. A find with no answer is dropped by the caller.
 
-- confident_answers: how often the top species answer reaches a confidence (apiv1's 0.70
-  rule by default) and is wrong, over every find and over the finds whose true species has
+- confident_answers: how often the top species answer reaches a confidence (0.70 by
+  default, the rule of the time) and is wrong, over every find and over the finds whose true species has
   no reference record (E11's "new species" row: a confident answer there is always wrong);
 - selective_accuracy: accuracy and coverage of the answers at or above each threshold;
 - genus_backoff: genus top-1 for the finds whose species has no reference;
@@ -20,7 +20,9 @@ from datetime import date
 
 import numpy as np
 
-from .apiv1 import CONFIDENT_AT
+# The line these measurements were made at: the 0.70 rule served when v1 was reviewed. Its own
+# number, so a change to the served rule (settled.py) never moves them.
+CONFIDENT_AT = 0.70
 
 
 def _arr(x, dtype=float) -> np.ndarray:

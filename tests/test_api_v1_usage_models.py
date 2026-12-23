@@ -45,7 +45,7 @@ def test_models_names_the_model_by_its_public_name_with_its_reference_and_limits
     assert model["name"] == "MycoMap Vision" and model["default"] is True
     assert model["reference"] == {"records": 8, "species": 2, "photos": 8}
     assert model["ranks"] == ["species", "genus", "family", "order", "class", "phylum"]
-    assert model["confident_at"] == 0.70 and set(model) >= {"version", "data", "calibrated_on"}
+    assert model["confident_at"] == 0.80 and set(model) >= {"version", "data", "calibrated_on"}
     assert body["limits"] == {"max_photos": 10, "max_file_mb": 25, "max_request_mb": 80,
                               "top_k_max": 10, "photos_per_minute": 20}
     assert body["features"]["identify"] is True and body["features"]["sessions"] is False

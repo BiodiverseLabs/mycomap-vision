@@ -39,11 +39,11 @@ def test_the_request_replaces_the_one_photo_hint_and_keeps_the_others():
 
 
 def test_from_one_photo_a_species_is_the_answer_only_at_90():
-    assert not settled.settled("species", 0.85, 0.04, photos=1)
-    assert settled.settled("species", 0.90, 0.30, photos=1), "90% from one photo stands outright"
-    assert settled.settled("species", 0.85, 0.04, photos=2)
-    assert settled.settled("species", 0.85, 0.04), "photos not known: as before"
-    assert settled.settled("genus", 0.86, None, photos=1), "genus and family as before"
+    assert not settled.settled("species", 0.85, photos=1)
+    assert settled.settled("species", 0.90, photos=1), "90% from one photo stands outright"
+    assert settled.settled("species", 0.85, photos=2)
+    assert settled.settled("species", 0.85), "photos not known: as before"
+    assert settled.settled("genus", 0.86, photos=1), "genus and family as before"
     result = {"ranks": {"species": [{"name": "A x", "confidence": 0.85}, {"name": "B y", "confidence": 0.04}],
                         "genus": [{"name": "A", "confidence": 0.86}], "family": []},
               "gate": {"verdict": "fungus"}, "photos": 1}

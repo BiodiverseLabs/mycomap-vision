@@ -34,7 +34,7 @@ from .evaluate import (METHODS, RANKS, NearestSpecimen, build_index, load_record
 from .licenses import photo_url
 from .higher import HIGHER_RANKS, HigherRanks
 from .placeprior import PlaceCue
-from .settled import genus_chance, runner_up, settled
+from .settled import settled
 from .twins import ReferenceTwins
 from .sources import INAT, record_url
 from .yours import OwnerIndex
@@ -44,6 +44,8 @@ ORG_SPECIES_URL = "https://mycomap.org/species/"
 # How deep an answer's ranked names are kept for scoring at top 1/3/5/10 (identify_vectors's
 # `deep`), whatever the caller asked to be shown.
 DEEP_RANKS = 10
+# The hint calls the top two species "close" only when the first leads by less than this.
+CLOSE_LEAD = 0.30
 
 
 def softmax_confidence(scores: np.ndarray, temperature: float = CONFIDENCE_TEMPERATURE) -> np.ndarray:
@@ -66,12 +68,15 @@ def improvement_hints(n_photos: int, ranks: dict[str, list[dict]],
                      "teeth) and the stem. Most fungi need at least two views to identify.")
     # The same "settled" rule as the answer headline and the API's `confident` (settled.py),
     # so the hint never says the species is open when the headline names it.
-    if (len(species) > 1 and settled("genus", ge_conf)
-            and not settled("species", sp_conf, runner_up(species[0]["name"], species[1:]),
-                            n_photos, genus_chance(species[0]["name"], genus))):
-        hints.append(f"The genus looks settled, but {species[0]['name']} and "
-                     f"{species[1]['name']} are close. Clear photos of the underside and stem "
-                     "base, or DNA sequencing, would separate them.")
+    if len(species) > 1 and settled("genus", ge_conf) and not settled("species", sp_conf, n_photos):
+        if sp_conf - species[1]["confidence"] < CLOSE_LEAD:
+            hints.append(f"The genus looks settled, but {species[0]['name']} and "
+                         f"{species[1]['name']} are close. Clear photos of the underside and stem "
+                         "base, or DNA sequencing, would separate them.")
+        else:
+            hints.append(f"The genus looks settled, but {species[0]['name']} isn't certain enough "
+                         "to name. Clear photos of the underside and stem base, or DNA sequencing, "
+                         "would help confirm the species.")
     if genus and ge_conf < 0.4:
         hints.append("Nothing in the DNA-verified set is a clear match, even at genus level. "
                      "It may be a species we have no sequenced record of yet; sequencing it "

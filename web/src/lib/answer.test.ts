@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  alsoPossible, answerFor, genusChance, isSettled, boxHints, breakdownLabel, breakdownOpen, confusedAside, confusedNote, coverageSummary, listedNames,
+  alsoPossible, answerFor, isSettled, boxHints, breakdownLabel, breakdownOpen, confusedAside, confusedNote, coverageSummary, listedNames,
   photoOnlyNote, placeCue, placeLines, placeWarns, publicNote, usesPlace,
 } from "./answer";
 import type { Candidate, IdentifyResult, LikelySet, Rank } from "./api";
@@ -30,7 +30,7 @@ const hebeloma = result(
   },
 );
 
-test("the headline is the finest rank whose top name reaches 70%", () => {
+test("the headline is the finest rank whose top name reaches its bar", () => {
   const a = answerFor(hebeloma, fungus)!;
   assert.equal(a.headline?.rank, "genus");
   assert.equal(a.headline?.name, "Hebeloma");
@@ -38,9 +38,9 @@ test("the headline is the finest rank whose top name reaches 70%", () => {
   assert.deepEqual(a.above.map((n) => n.name), ["Hymenogastraceae"], "the family is named under it");
 });
 
-test("a species at 70% or more is the headline, with genus and family under it", () => {
+test("a species at 85% or more is the headline, with genus and family under it", () => {
   const r = result({
-    family: [c("Amanitaceae", 0.97)], genus: [c("Amanita", 0.95)], species: [c("Amanita muscaria", 0.7)],
+    family: [c("Amanitaceae", 0.97)], genus: [c("Amanita", 0.95)], species: [c("Amanita muscaria", 0.85)],
   });
   const a = answerFor(r, fungus)!;
   assert.equal(a.headline?.name, "Amanita muscaria");
@@ -48,59 +48,30 @@ test("a species at 70% or more is the headline, with genus and family under it",
   assert.equal(a.inPlay, null, "nothing finer than species to list");
 });
 
-test("a species just under 70% leading the runner-up by under 30 points is not settled", () => {
-  const r = result({
-    family: [c("Amanitaceae", 0.97)], genus: [c("Amanita", 0.95)],
-    species: [c("Amanita muscaria", 0.699), c("Amanita persicina", 0.4)],
-  });
-  assert.equal(answerFor(r, fungus)!.headline?.rank, "genus");
+// Steve, 2026-12-22: right, or stop at the genus. Species at 85% (90% from one photo), genus
+// at 80%, family at 70%; a lead over the next species no longer names one.
+test("each rank has its own bar", () => {
+  assert.equal(isSettled("species", 0.85), true);
+  assert.equal(isSettled("species", 0.849), false);
+  assert.equal(isSettled("species", 0.89, 1), false, "one photo still needs 90%");
+  assert.equal(isSettled("species", 0.9, 1), true);
+  assert.equal(isSettled("species", 0.85, 2), true);
+  assert.equal(isSettled("genus", 0.8, 1), true, "one photo changes the species bar only");
+  assert.equal(isSettled("genus", 0.799), false);
+  assert.equal(isSettled("family", 0.7), true);
+  assert.equal(isSettled("family", 0.699), false);
+  assert.equal(isSettled("species", null), false, "a withheld chance");
 });
 
-// Steve, 2026-12-20: a species is settled at 70% outright, or leading the runner-up by 30
-// points at any chance (was 50% with the runner-up below 20%); genus and family at 70%.
-// 2026-12-21: a species settled by its lead alone needs its own genus at 70%.
-test("the species rule: a 30-point lead at any chance, or 70% outright", () => {
-  const lead = (top: number | null, next: number | null, photos?: number) => isSettled("species", top, next, photos, 0.9);
-  assert.equal(lead(0.62, 0.07), true, "the 2026-10-18 screenshot");
-  assert.equal(lead(0.49, 0.02), true, "the 2026-12-19 screenshot");
-  assert.equal(lead(0.35, 0.05), true, "30 points under 50%");
-  assert.equal(lead(0.35, 0.06), false, "29 points");
-  assert.equal(lead(0.62, 0.32), true, "exactly 30 points, despite float error");
-  assert.equal(lead(0.55, 0.26), false);
-  assert.equal(lead(0.55, 0.2), true, "the runner-up may now reach 20%");
-  assert.equal(lead(0.72, 0.45), true, "settled outright");
-  assert.equal(lead(0.3, null), true, "no other name known: the lead is the top");
-  assert.equal(lead(0.85, 0.01, 1), false, "one photo still needs 90%");
-  assert.equal(lead(null, null), false, "a withheld chance");
-  assert.equal(isSettled("genus", 0.69, 0.01), false, "genus still needs 70%");
-  assert.equal(isSettled("genus", 0.6, 0.01), false);
-  assert.equal(isSettled("family", 0.7, null), true);
-});
-
-test("a species named by its lead alone needs its own genus at 70%", () => {
-  assert.equal(isSettled("species", 0.43, 0.09, undefined, 0.5), false, "iNat 387202243: genus at 50%");
-  assert.equal(isSettled("species", 0.49, 0.04, undefined, 0.69), false, "iNat 400553901: genus at 69%");
-  assert.equal(isSettled("species", 0.49, 0.04, undefined, 0.7), true, "genus at exactly 70%");
-  assert.equal(isSettled("species", 0.49, 0.02), false, "its genus not known");
-  assert.equal(isSettled("species", 0.72, 0.45, undefined, 0.4), true, "70% outright needs no genus");
-  const r = result({
-    family: [c("Hymenochaetaceae", 0.92)], genus: [c("Xylodon", 0.3), c("Hyphodontia", 0.5)],
-    species: [c("Hyphodontia sp. 'arguta-IN01'", 0.43)],
-  });
-  assert.equal(genusChance(r, "Hyphodontia sp. 'arguta-IN01'"), 0.5, "its own genus, not the top one");
-  assert.equal(genusChance(r, "Mycena galericulata"), null);
-});
-
-test("the screenshot: Deconica montana 62% against 7% is the headline, over Deconica 85%", () => {
+test("a species well ahead but under 85% stops at the genus, and is listed as in play", () => {
   const r = result({
     family: [c("Strophariaceae", 0.95)], genus: [c("Deconica", 0.85), c("Psilocybe", 0.05)],
     species: [c("Deconica montana", 0.62), c("Deconica inquilina", 0.07), c("Deconica coprophila", 0.04)],
   });
   const a = answerFor(r, fungus)!;
-  assert.equal(a.headline?.name, "Deconica montana");
-  assert.equal(a.headline?.confidence, 0.62);
-  assert.deepEqual(a.above.map((n) => n.name), ["Deconica", "Strophariaceae"]);
-  assert.equal(a.inPlay, null, "no 'species not settled' line");
+  assert.equal(a.headline?.name, "Deconica");
+  assert.equal(a.inPlay?.rank, "species");
+  assert.deepEqual(a.inPlay?.names.map((n) => n.name), ["Deconica montana", "Deconica inquilina"]);
 });
 
 // The same case table the API's `answer` is tested on (tests/test_settled_rule.py), so the
@@ -144,7 +115,7 @@ test("without likely lists, names under 5% aren't listed as in play", () => {
   assert.deepEqual(answerFor(r, fungus)!.inPlay?.names.map((n) => n.name), ["Hebeloma a", "Hebeloma b"]);
 });
 
-test("when no rank reaches 70%, there's no headline and the families in play are listed", () => {
+test("when no rank reaches its bar, there's no headline and the families in play are listed", () => {
   const r = result({
     family: [c("Russulaceae", 0.55), c("Albatrellaceae", 0.2)],
     genus: [c("Russula", 0.4)], species: [c("Russula emetica", 0.1)],
@@ -226,6 +197,10 @@ test("the answer box keeps the advice but not a repeat of the species in play", 
   assert.deepEqual(boxHints([settled], true),
     ["Clear photos of the underside and stem base, or DNA sequencing, would separate them."]);
   assert.deepEqual(boxHints([settled], false), [settled], "kept whole when the box lists no species");
+  const leader = "The genus looks settled, but Hebeloma sp. 'x' isn't certain enough to name. " +
+    "Clear photos of the underside and stem base, or DNA sequencing, would help confirm the species.";
+  assert.deepEqual(boxHints([leader], true),
+    ["Clear photos of the underside and stem base, or DNA sequencing, would help confirm the species."]);
   const single = "The best species match, A b, rests on a single DNA-verified specimen, so treat it with caution.";
   assert.deepEqual(boxHints([single], true), [single]);
 });
@@ -255,7 +230,7 @@ test("the answer box carries the confused-with field of its headline and the nam
   assert.equal(a.headline?.rank, "genus");
   assert.deepEqual(a.inPlay?.names.map((n) => confusedNote(n)), [confused.note, null]);
   const species = answerFor(result({ family: [c("Hymenogastraceae", 0.95)], genus: [c("Gymnopilus", 0.95)],
-    species: [c("Gymnopilus luteus", 0.8, { confused_with: confused })] }), fungus)!;
+    species: [c("Gymnopilus luteus", 0.88, { confused_with: confused })] }), fungus)!;
   assert.equal(confusedNote(species.headline), confused.note);
   const lookAlike = answerFor(r, { notFungus: false, withheld: true })!;
   assert.equal(confusedNote(lookAlike.headline), confused.note, "kept when the chance is withheld");

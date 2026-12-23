@@ -264,10 +264,11 @@ def test_the_card_states_the_finest_settled_rank_as_the_page_does():
                                           ("Pluteus hongoi", 0.11)],
                                  genus=[("Pluteus", 0.94)], family=[("Pluteaceae", 0.95)]))
     assert linkcards.run_title(h) == "MycoMap Vision says: genus Pluteus (94%)"
-    # A species at 62% with the next at 7% is the answer (settled.py, Steve 2026-10-18).
-    h = linkcards.headline(names(species=[("Russula a", 0.62), ("Russula b", 0.07)],
-                                 genus=[("Russula", 0.9)]))
-    assert (h.rank, h.name) == ("species", "Russula a")
+    # A species needs 85%, whatever its lead (settled.py, Steve 2026-12-22).
+    for chance, want in ((0.84, ("genus", "Russula")), (0.85, ("species", "Russula a"))):
+        h = linkcards.headline(names(species=[("Russula a", chance), ("Russula b", 0.07)],
+                                     genus=[("Russula", 0.9)]))
+        assert (h.rank, h.name) == want
 
 
 def test_with_nothing_settled_the_card_says_so_and_gives_the_top_family():

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from mycomap_vision import val_review as vr
-from mycomap_vision.apiv1 import CONFIDENT_AT
+from mycomap_vision.val_review import CONFIDENT_AT
 
 
 def test_a_confident_answer_for_a_species_with_no_reference_is_counted_wrong():

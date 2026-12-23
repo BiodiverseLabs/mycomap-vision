@@ -257,10 +257,9 @@ is set (§9), mycomap.org's server key and developer keys `MV_DEFAULT_BACKBONE`'
              "calibrated_on": "2026-10-13", "default": true,
              "reference": {"records": 169129, "species": 17854, "photos": 684135},
              "ranks": ["species", "genus", "family", "order", "class", "phylum"],
-             "confident_at": 0.7,
-             "confident_rule": {"species": {"outright": 0.7, "lead_at_least": 0.3,
-                                            "lead_needs_genus": 0.7, "one_photo": 0.9},
-                                "genus": 0.7, "family": 0.7},
+             "confident_at": 0.8,
+             "confident_rule": {"species": {"outright": 0.85, "one_photo": 0.9},
+                                "genus": 0.8, "family": 0.7},
              "likely_coverage": {"species": 0.8, "genus": 0.9, "family": 0.91}}],
  "limits": {"max_photos": 10, "max_file_mb": 25, "max_request_mb": 80, "top_k_max": 10,
             "photos_per_minute": 20},
@@ -429,34 +428,22 @@ model's result, not a `results` list.
 - **`confident`** (per candidate; Vision owns the rule, so the website, the app and
   mycomap.org's importance score never set a threshold of their own): `true` for a rank's
   top name when the gate verdict is `fungus` and the name is settled:
-  - **genus and family**: calibrated `confidence` **≥ 0.70** (Steve's rule for the
-    website's answer headline, 2026-10-11);
-  - **species**: `confidence` **≥ 0.70** outright, **or at least 0.30 above the runner-up
-    species**, at any confidence (Steve, 2026-12-20: Entoloma sp. 'IA01' at 0.49 with the
-    next at 0.02 headlined only its genus). The runner-up is the best other species the
-    answer lists, in `ranks.species` or `likely.species` (so it is seen at `top_k` 1 too);
-    with none, the lead is the top's own confidence. `confident_rule.species.lead_at_least`
-    replaces `min` and `runner_up_below`. Since 2026-12-21 (Steve) a species `confident` by
-    its lead alone (under 0.70) also needs its own genus (the genus its name begins with,
-    in `ranks.genus` or `likely.genus`) at a `confidence` of **0.70** or more,
-    `confident_rule.species.lead_needs_genus`: Hyphodontia sp. 'arguta-IN01' at 0.43
-    against 0.09, under a genus at 0.50, is not the answer. Every species the 2026-10-18 rule below settled
-    has a lead of 0.30 or more, so the change only adds `confident` species.
-    From 2026-10-18 to 2026-12-20 it was **≥ 0.50 with the runner-up below 0.20**. Changed by
-    Steve, 2026-10-18: one rule with the app and .org collection importance (the app's
-    Vision card "likely" and mycomap.org's collection-importance "sure" use the same
-    numbers). Before, species needed 0.70 like the other ranks, so a species at 0.62 with
-    the next at 0.07 headlined only its genus; such a species is now `confident` and is
-    the `answer`. Between 0.50 and 0.70, `confident` at species can therefore now be
-    `true` where it was `false`; it is never `false` where it was `true`.
+  - **species**: calibrated `confidence` **≥ 0.85** (≥ 0.90 from one photo, below);
+  - **genus**: **≥ 0.80**;
+  - **family**: **≥ 0.70**.
+
+    Steve, 2026-12-22: Vision should be right, or stop at the genus. Before that every rank
+    settled at 0.70 (2026-10-11), and a species also stood on its lead over the runner-up:
+    at 0.50 with the runner-up below 0.20 (2026-10-18), then at any confidence with a lead
+    of 0.30 (2026-12-20) and its own genus at 0.70 (2026-12-21). `confident_rule.species`
+    no longer has `lead_at_least` or `lead_needs_genus`. Species and genus names are now
+    `confident` less often, and never where they weren't before.
   - Since 2026-11-29 (Steve): a species is never `confident` when its place cue says
     `far_from_known` (its nearest DNA-verified record is over 300 km from the find, where a
     top answer was right under a third of the time); the genus or family is then the
     answer. And a species' `confidence` stands only as far as its references carry it
     (src/mycomap_vision/thinref.py): a species with a single reference record never reads
-    above 0.49 (until 2026-12-20 that meant never `confident`; under the 30-point lead rule
-    it is `confident` when no other species comes within 0.30 of it and its genus is at
-    0.70 or more), and each band of reference counts (1, 2-4,
+    above 0.49, so it is never `confident`, and each band of reference counts (1, 2-4,
     5-19, 20-99, 100+) is scaled by a factor fitted on the comparison's held-out records
     (`min(1, right share / mean confidence)`, at least 30 records a band). Until a
     comparison has fitted the factors only the cap applies. Which names are in a `likely`
@@ -474,9 +461,8 @@ model's result, not a `results` list.
   The website's answer headline (web/src/lib/answer.ts), this flag and the "the genus looks
   settled" hint all follow the one rule (src/mycomap_vision/settled.py), tested on one
   shared case table. `GET /api/v1/models` states it as `confident_rule`; `confident_at`
-  (0.70, the genus and family line and the species outright line) stays for callers that
-  read it. Ranks without a fitted confidence (order and above, for now) are never
-  `confident`. The top-level
+  (0.80, the genus line; 0.70 until 2026-12-22) stays for callers that read it.
+  Ranks without a fitted confidence (order and above, for now) are never `confident`. The top-level
   **`answer`** is `{"rank", "name", "confidence"}` for the finest rank that is
   `confident`, or `null`. Confident answers are calibrated on v1's validation split (see
   `confidence` below); how often a confident v1 answer is right has not been measured for
