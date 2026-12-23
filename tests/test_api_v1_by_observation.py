@@ -527,3 +527,17 @@ def test_leaving_a_record_out_scores_as_if_it_was_never_in_the_reference(monkeyp
                 assert got[:, u] == pytest.approx(want[name], abs=2e-3), (rec.observation_id, name)
             else:
                 assert np.all(got[:, u] == -np.inf), (rec.observation_id, name)
+
+
+def test_a_kept_answer_is_served_on_todays_bars_and_never_on_the_older_apps(conn, tmp_path, monkeypatch):
+    from mycomap_vision import settled
+    client = app(conn, tmp_path)[0]
+    fresh = by_number(client, "inat", 555).json()
+    assert fresh["answer"]["rank"] == "species"
+    # The bar rises after the answer was kept.
+    monkeypatch.setitem(settled.SETTLED_AT, "species", fresh["answer"]["confidence"] + 0.001)
+    monkeypatch.setattr(settled, "RATING_SPECIES_AT", 0.0)
+    for headers in (SERVER, bearer(app_token())):
+        kept = by_number(client, "inat", 555, headers=headers).json()
+        assert kept["cached"] and kept["answer"]["rank"] != "species"
+        assert kept["ranks"]["species"][0]["confident"] is False

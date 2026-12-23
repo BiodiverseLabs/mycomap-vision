@@ -19,6 +19,11 @@ follows. mycomap.org's collection importance rates a find High when Vision isn't
 species, so it reads `rating_species` instead: the species the rule before 2026-12-22 named.
 Raising the bar for showing a species then doesn't raise every rating (Steve, 2026-12-22).
 A withheld chance (None) is never settled.
+
+One caller keeps the names from before 2026-12-22: a build of the mobile app that doesn't say
+it knows this rule (apiv1.ANSWER_RULE_HEADER). Those builds rate a find on the species Vision
+names, so for them a species is named on the `rating_species` line and a genus at
+OLDER_APP_GENUS_AT (Steve, 2026-12-23). It ends with the last such build in use.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ def settled(rank: str, top: float | None, photos: int | None = None) -> bool:
 RATING_SPECIES_AT = 0.70
 RATING_LEAD_MIN = 0.30
 RATING_LEAD_GENUS_MIN = 0.70
+# The genus line from 2026-10-11 to 2026-12-22, for the app's older builds only.
+OLDER_APP_GENUS_AT = 0.70
 # Chances are floats: 0.62 - 0.32 is 0.2999...; a lead this close to the line counts as on it.
 _LEAD_EPS = 1e-9
 

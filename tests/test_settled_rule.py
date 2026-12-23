@@ -137,3 +137,67 @@ def test_the_website_holds_the_same_numbers():
     assert const("GENUS_AT") == settled.GENUS_AT
     assert const("FAMILY_AT") == settled.FAMILY_AT
     assert const("ONE_PHOTO_SPECIES_MIN") == settled.ONE_PHOTO_SPECIES_MIN
+
+
+def older(case_or_result):
+    r = as_result(case_or_result) if "why" in case_or_result else case_or_result
+    return apiv1.mark_confident(r, older_app=True)
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["why"][:50] for c in CASES])
+def test_an_older_app_build_is_named_exactly_the_species_a_rating_counts(case):
+    r = older(case)
+    species = r["answer"] if (r["answer"] or {}).get("rank") == "species" else None
+    assert (species and species["name"]) == (r["rating_species"] and r["rating_species"]["name"])
+    for cands in r["ranks"].values():
+        assert not any(c["confident"] for c in cands[1:])
+
+
+def test_an_older_app_build_keeps_the_names_from_before_the_higher_bars():
+    def answer(species, genus, older_app=True, **kw):
+        r = apiv1.mark_confident({"ranks": {"species": names(species), "genus": names([["Deconica", genus]]),
+                                            "family": names([["Strophariaceae", 0.95]])},
+                                  "gate": {"verdict": "fungus"}, **kw}, older_app=older_app)
+        return r["answer"]["rank"]
+    at_70 = [["Deconica montana", 0.70], ["Deconica inquilina", 0.25]]
+    leads = [["Deconica montana", 0.49], ["Deconica inquilina", 0.02]]
+    assert answer(at_70, 0.9) == "species" and answer(at_70, 0.9, older_app=False) == "genus"
+    assert answer(leads, 0.7) == "species" and answer(leads, 0.7, older_app=False) == "family"
+    assert answer(at_70, 0.9, photos=1) == "genus", "one photo still needs 90%"
+    tied = [["Deconica montana", 0.40], ["Deconica inquilina", 0.35]]
+    assert answer(tied, 0.70) == "genus" and answer(tied, 0.70, older_app=False) == "family"
+    assert answer(tied, 0.69) == "family"
+
+
+def test_an_older_app_build_is_never_named_a_species_the_photos_or_place_rule_out():
+    ranks = {"species": names([["A a", 0.99]]), "genus": names([["A", 0.99]])}
+    assert older({"ranks": ranks, "gate": {"verdict": "unsure"}})["answer"] is None
+    ranks["species"][0]["place"] = {"far_from_known": True}
+    assert older({"ranks": ranks, "gate": {"verdict": "fungus"}})["answer"]["rank"] == "genus"
+
+
+def test_an_older_app_build_is_not_told_the_species_it_was_named_is_uncertain():
+    def result(top, nxt):
+        ranks = {"species": names([["A a", top], ["A b", nxt]]), "genus": names([["A", 0.95]])}
+        return {"ranks": ranks, "gate": {"verdict": "fungus"},
+                "hints": [*improvement_hints(3, ranks, 1)]}
+    before = result(0.75, 0.05)
+    assert any("genus looks settled" in h for h in before["hints"])
+    kept = [h for h in before["hints"] if "genus looks settled" not in h]
+    assert kept and older(before)["hints"] == kept, "only that hint goes"
+    assert older(result(0.45, 0.40))["hints"] == result(0.45, 0.40)["hints"], "genus named: it stands"
+
+
+def test_only_an_app_token_without_the_header_is_an_older_app():
+    class Tokens:
+        def check(self, token):
+            return apiv1.Credential("app", subject="u1")
+    key = "k" * 40
+    auth = apiv1.Authenticator(key, Tokens())
+    app = {"authorization": "Bearer mvt.a.b"}
+    assert auth.check(app).older_app
+    assert not auth.check({**app, apiv1.ANSWER_RULE_HEADER: "2"}).older_app
+    assert auth.check({**app, apiv1.ANSWER_RULE_HEADER: " "}).older_app
+    assert not auth.check({"authorization": f"Bearer {key}"}).older_app
+    assert auth.check(app) == auth.check({**app, apiv1.ANSWER_RULE_HEADER: "2"}), \
+        "the same member: quotas and sessions don't split"

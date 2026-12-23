@@ -375,3 +375,20 @@ def test_a_sessions_combined_answer_carries_confused_with(conn, tmp_path):
     assert any(c["name"] == "A x" for c in listed)
     for c in listed:
         assert c.get("confused_with") == (A_X_FIELD if c["name"] == "A x" else None)
+
+
+def test_a_session_names_an_older_app_build_the_species_and_a_newer_one_the_genus(conn, tmp_path, monkeypatch):
+    from mycomap_vision import settled
+    client = app(conn, tmp_path)
+    chance = identify(client, APP, reds=(247, 245)).json()["ranks"]["species"][0]["confidence"]
+    monkeypatch.setitem(settled.SETTLED_AT, "species", chance + 0.001)
+    monkeypatch.setattr(settled, "RATING_SPECIES_AT", chance - 0.001)
+
+    def answer(headers):
+        sid = open_session(client, headers)["session_id"]
+        add(client, sid, 247, "cap", headers)
+        body = add(client, sid, 245, "gills", headers).json()["combined"]
+        assert client.get(f"/api/v1/sessions/{sid}", headers=headers).json()["combined"]["answer"] == body["answer"]
+        return body["answer"]["rank"]
+    assert answer(APP) == "species"
+    assert answer({**APP, "X-Vision-Answer-Rule": "2"}) != "species"

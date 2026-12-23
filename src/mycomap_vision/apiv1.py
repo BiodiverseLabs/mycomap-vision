@@ -23,13 +23,13 @@ import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Callable
 
 from fastapi.responses import JSONResponse
 
-from .settled import GENUS_AT, SETTLED_RANKS, rating_species, settled
+from .settled import GENUS_AT, OLDER_APP_GENUS_AT, SETTLED_RANKS, rating_species, settled
 from .settled import rule as confident_rule
 
 PREFIX = "/api/v1/"
@@ -37,6 +37,9 @@ RANK_KEYS = {"species": "species", "genus": "genera", "family": "families"}
 APP_TOKEN_PREFIX = "mvt."
 KEY_PREFIX = "vision_"
 CLOCK_SKEW_SECONDS = 30
+# The mobile app sends this (any value; "2" today) once a build rates finds on `rating_species`.
+# An app token without it is an older build, answered on the older line (mark_confident).
+ANSWER_RULE_HEADER = "x-vision-answer-rule"
 
 
 def is_v1(path: str) -> bool:
@@ -73,6 +76,9 @@ class Credential:
     # has it. Whose linked iNat account asks for iNat's suggestions (inat_suggest.py); a
     # developer token sends its `key_id` instead. Quotas stay keyed on `subject`.
     uid: str | None = field(default=None, hash=False, compare=False)
+    # An app build from before the 2026-12-22 bars (no ANSWER_RULE_HEADER): never set for the
+    # server key or a developer token.
+    older_app: bool = field(default=False, hash=False, compare=False)
 
     @property
     def interactive(self) -> bool:
@@ -266,7 +272,8 @@ class Authenticator:
         if not token:
             raise V1Error(401, "invalid_token", "Send Authorization: Bearer <your Vision token>.")
         if token.startswith(APP_TOKEN_PREFIX) and self.app_tokens:
-            return self.app_tokens.check(token)
+            return replace(self.app_tokens.check(token),
+                           older_app=not (headers.get(ANSWER_RULE_HEADER) or "").strip())
         if token.startswith(KEY_PREFIX) and self.introspector:
             return self.introspector.check(token)
         if self.server_key and same_secret(token, self.server_key):
@@ -310,16 +317,21 @@ class PhotoWindow:
 # (2026-12-22), family at 0.70 (2026-10-11).
 CONFIDENT_AT = GENUS_AT    # the genus line; kept in GET /api/v1/models for compatibility
 CONFIDENT_RANKS = SETTLED_RANKS     # coarse to fine
+GENUS_SETTLED_HINT = "The genus looks settled"      # how identify.improvement_hints starts it
 
 
-def mark_confident(result: dict) -> dict:
+def mark_confident(result: dict, older_app: bool = False) -> dict:
     """Adds `confident` to every candidate, the top-level `answer` and `rating_species`
     (settled.rating_species: for ratings, never shown as the answer) (docs/api.md §4).
     A rank's top name is confident when the find is a fungus by the gate (or the gate
     didn't run) and it is settled (settled.py: each rank's own bar), and never a species far
     from every DNA record of it (its place cue's `far_from_known`).
     `answer` is the finest confident rank. A withheld confidence (None) is never confident, nor is any rank outside
-    CONFIDENT_RANKS."""
+    CONFIDENT_RANKS.
+
+    `older_app` (Credential.older_app): the names from before 2026-12-22, for the app's builds
+    that rate a find on the species named here: a species on the `rating_species` line, a
+    genus at OLDER_APP_GENUS_AT."""
     gate = result.get("gate")
     fungus = gate is None or gate.get("verdict") == "fungus"
     answer = None
@@ -329,7 +341,12 @@ def mark_confident(result: dict) -> dict:
             # A species whose nearest DNA record is far away (placeprior.FAR_KM) is never the
             # answer (Steve, 2026-11-29): a top answer there was right under a third of the time.
             far = rank == "species" and (cands[0].get("place") or {}).get("far_from_known") is True
-            top_ok = settled(rank, cands[0].get("confidence"), result.get("photos")) and not far
+            chance = cands[0].get("confidence")
+            top_ok = settled(rank, chance, result.get("photos")) and not far
+            if older_app and rank == "species":
+                top_ok = rating_species(result) is not None
+            elif older_app and rank == "genus":
+                top_ok = chance is not None and chance >= OLDER_APP_GENUS_AT
         for i, c in enumerate(cands):
             c["confident"] = bool(i == 0 and top_ok)
     for rank in CONFIDENT_RANKS:
@@ -339,6 +356,9 @@ def mark_confident(result: dict) -> dict:
                       "confidence": cands[0]["confidence"]}
     result["answer"] = answer
     result["rating_species"] = rating_species(result)
+    if older_app and answer and answer["rank"] == "species" and result.get("hints"):
+        # Written for the usual bars: it would call the species just named uncertain.
+        result["hints"] = [h for h in result["hints"] if not h.startswith(GENUS_SETTLED_HINT)]
     return result
 
 

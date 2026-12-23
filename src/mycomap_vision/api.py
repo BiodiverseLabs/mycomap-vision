@@ -4180,7 +4180,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             quotas.count(cred, 0 if same_find else 1, len(photos))
             if not same_find:
                 quotas.remember_counted(cred, client_ref)
-            body = v1_result(result, backbone, method, used, timer)
+            body = v1_result(result, backbone, method, used, timer, older_app=cred.older_app)
             body["usage"] = quotas.usage(cred)
             log_answer(identifylog.V1_IDENTIFY, fresh=True, model=f"{backbone}/{method}",
                        answers_version=served_version(backbone, method, ident),
@@ -4190,8 +4190,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                                "Server-Timing": apiv1.Timer.header(body["timing"])})
 
         def v1_result(result: dict, backbone: str, method: str, used: dict,
-                      timer: "apiv1.Timer") -> dict:
-            """An identify result in the v1 shape (docs/api.md §4)."""
+                      timer: "apiv1.Timer", older_app: bool = False) -> dict:
+            """An identify result in the v1 shape (docs/api.md §4). `older_app`: the asker's
+            Credential.older_app, for answers only that asker gets (never a kept one)."""
             cal = result.pop("calibration", None) or {}
             # Backbone and method ids never leave in a v1 answer (Steve, 2026-10-11).
             prior = result.pop("prior", None) or {}
@@ -4204,7 +4205,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                    "usage": None}
             if life_on:
                 out["other_life"] = life_api.pointer(result.get("gate"))
-            apiv1.mark_confident(out)
+            apiv1.mark_confident(out, older_app=older_app)
             confusions.annotate(out, confused_table())
             out["timing"] = timer.block()
             return out
@@ -4324,6 +4325,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     kept, kept_from = api, "api"
                     body = {**kept.payload, "request_id": "r_" + secrets.token_urlsafe(12)}
                     body.pop("photo_tagger", None)          # said in `answered`
+                    apiv1.mark_confident(body)      # today's bars, whatever it was kept under
                     if kept.version != version:
                         reshow_kept(ident, body, view)
                     confusions.annotate(body, confused_table())
@@ -4968,7 +4970,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 interactive=cred.interactive, timer=timer))
             s.photos.extend(added)
             _, used = entered_context(s, s.photos)
-            combined = v1_result(result, s.backbone, s.method, used, timer)
+            combined = v1_result(result, s.backbone, s.method, used, timer,
+                                 older_app=cred.older_app)
             for i, p in enumerate(combined.get("per_photo") or []):
                 p["photo_ref"] = s.photos[p.get("photo", i)].ref
             combined.pop("timing", None)

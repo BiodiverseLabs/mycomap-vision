@@ -445,6 +445,13 @@ model's result, not a `results` list.
     species `far_from_known`. mycomap.org's collection importance reads it, because it rates a
     find High when Vision isn't sure of the species. It is not Vision's answer and is never
     shown as one. Whenever `answer` is a species, this is the same species.
+  - **Older builds of the mobile app** (Steve, 2026-12-23): a build that rates finds on
+    `rating_species` sends the header `X-Vision-Answer-Rule: 2` on every call. An app token
+    without it is an older build, which rates a find on the species in `answer`; on
+    `POST /identify` and sessions it keeps the line from before 2026-12-22: a species is
+    `confident` when it is the `rating_species`, a genus at 0.70. Every other caller (the
+    website, mycomap.org's key, developer tokens) gets the bars above, header or not, and so
+    does every by-observation answer.
   - Since 2026-11-29 (Steve): a species is never `confident` when its place cue says
     `far_from_known` (its nearest DNA-verified record is over 300 km from the find, where a
     top answer was right under a third of the time); the genus or family is then the

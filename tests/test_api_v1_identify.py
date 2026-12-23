@@ -357,3 +357,22 @@ def test_nothing_is_confident_unless_the_gate_says_fungus():
                                 )["answer"]["rank"] == "species"
     # A withheld confidence is never confident.
     assert apiv1.mark_confident(result_with(None, None, None))["answer"] is None
+
+
+def test_only_an_app_build_without_the_header_keeps_the_older_line(conn, tmp_path, monkeypatch):
+    client = v1_app(conn, tmp_path, org=FakeOrg())
+    # The top species' own chance is a hair under the bar now, and clear of the older line.
+    chance = identify(client, bearer(app_token()), reds=(247, 245)).json()["ranks"]["species"][0]["confidence"]
+    monkeypatch.setitem(settled.SETTLED_AT, "species", chance + 0.001)
+    monkeypatch.setattr(settled, "RATING_SPECIES_AT", chance - 0.001)
+
+    def answer(headers):
+        body = identify(client, headers, reds=(247, 245)).json()
+        assert body["rating_species"]["name"] == "A x"
+        assert body["ranks"]["species"][0]["confident"] == (body["answer"]["rank"] == "species")
+        return body["answer"]["rank"]
+    knows = {"X-Vision-Answer-Rule": "2"}
+    assert answer(bearer(app_token())) == "species"
+    assert answer({**bearer(app_token()), **knows}) != "species"
+    assert answer(bearer(SERVER_KEY)) != "species"
+    assert answer(bearer(DEV_KEY)) != "species"
