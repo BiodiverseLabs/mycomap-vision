@@ -1082,14 +1082,16 @@ def seed_files(store: Store, conn: sqlite3.Connection, queue: Path | None = None
                twin_locations: Path | None = None,
                answer_key_groups: Path | None = None,
                slip_crops: Path | None = None,
-               priority: Path | None = None) -> list[dict]:
+               priority: Path | None = None,
+               logo_crops: Path | None = None) -> list[dict]:
     """Seed the queue from the miss review's files. With `hits`, every model-flagged type
     also gets a blind sample of finds Vision answered right: blind_ratio of its items. Every
     row passes the paper's seal (SealGate, from this manifest when the store has none).
     `slip_crops` is the specimen detector's file (`mv feedback slip-crops`): only photos a
     person still leaves out as a field slip are queued ("not_slip_excluded" counts the rest).
     `priority` is the Recovered labels priority list (recovered_labels.seed_priority), read after
-    `slip_crops` so it can mark the photos that file adds; it only marks items."""
+    `slip_crops` so it can mark the photos that file adds; it only marks items. `logo_crops`
+    lists the crops that show only a slip's printed logo (recovered_labels.seed_logo_crops)."""
     import hashlib
     if store.gate is None:
         store.gate = SealGate.from_manifest(conn)
@@ -1107,6 +1109,9 @@ def seed_files(store: Store, conn: sqlite3.Connection, queue: Path | None = None
     if priority is not None:
         from . import recovered_labels as rl
         out.append(rl.seed_priority(store, Path(priority)))
+    if logo_crops is not None:
+        from . import recovered_labels as rl
+        out.append(rl.seed_logo_crops(store, Path(logo_crops)))
     for path, reader in ((queue, rows_from_queue_seed), (crosswalk, rows_from_crosswalk),
                          (twin_locations, rows_from_twin_locations),
                          (answer_key_groups, lambda p: rows_from_answer_key_groups(p, store))):

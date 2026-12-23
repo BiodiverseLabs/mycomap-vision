@@ -372,6 +372,8 @@ def export_crops(store_copy: Path, release: Path, as_of: str, key: bytes,
              if (d := latest.get(r["id"])) is not None and d["decision"] == "exclude_photo"
              and d["value"] == rl.SLIP_REASON}
     rows, test = [], []
+    logos = {k: {n: m for n, m in v.items() if m[1] <= cut}      # marks made by as_of
+             for k, v in rl.logo_marks(conn).items()}
     for it in conn.execute("select * from items where item_type = ? and created_at <= ?",
                            (rl.ITEM_TYPE, cut)):
         photo = it["subject"]
@@ -384,6 +386,7 @@ def export_crops(store_copy: Path, release: Path, as_of: str, key: bytes,
         item = {"status": "decided" if d is not None else "open",
                 "evidence": json.loads(it["evidence"] or "{}"),
                 "last_decision": dict(d) if d is not None else None}
+        item["logo_crops"] = rl.logo_crops(item, logos.get(photo, {}))
         ev = item["evidence"]
         w, h = int(ev.get("width") or 0), int(ev.get("height") or 0)
         keep = set(rl.kept(item))

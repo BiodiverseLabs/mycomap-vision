@@ -121,8 +121,9 @@ class Source:
                         check_same_thread=False)
                 version = self._conn.execute(
                     "select (select max(id) from decisions), (select count(*) from decisions), "
-                    "(select max(id) from items where item_type = ?)", (rl.ITEM_TYPE,)).fetchone()
+                    "(select max(id) from items where item_type = ?), "
+                    "(select max(at) from seeds)", (rl.ITEM_TYPE,)).fetchone()
                 if version != self._version:
-                    self._rows = ordered(self.store.items_of(rl.ITEM_TYPE))
+                    self._rows = ordered(rl.queue_items(self.store))
                     self._version = version
             return self._rows

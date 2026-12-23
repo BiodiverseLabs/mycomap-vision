@@ -835,7 +835,8 @@ def add_routes(app: FastAPI, *, person: Callable[[Request], dict | None], store:
         person has since kept the photo, or left it out for another reason, so its crops
         count for nothing."""
         _, projects, _, ro = viewer(request)
-        items = items_cached(rl.ITEM_TYPE, projects)
+        items = rl.mark_logos(items_cached(rl.ITEM_TYPE, projects),
+                              cached(("recovered-logos",), lambda: rl.logo_marks(store.conn)))
         slips = rl.photo_reasons(items_cached(pr.ITEM_TYPE, None))
         # The priority tranche (Steve, 2026-11-01): photos of records that would otherwise lose
         # every photo, marked by their own list (recovered_labels.seed_priority).
