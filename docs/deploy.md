@@ -510,6 +510,17 @@ changes, and the paper's exports are byte-identical with or without it. The lapt
 limited to the list's photos with `mv feedback slip-crops --photos <list.tsv>`. The page opens
 on the tranche while it has open photos.
 
+The detector takes the mushroom printed on many slips for a specimen, so some crops show only
+that **printed logo**. After each batch of crops is embedded, list them by fingerprint and mark
+them: `mv feedback logo-crops --known <list so far> --backbone <served model> --embeddings <its
+shards> --out <new list>`. Look at the crops it adds before they join the known list (fed its own
+finds unlooked, it drifts to real specimens), then, from a store backup taken just before, `mv feedback seed
+--logo-crops <new list>`. The next night leaves the marked crops out of Vision, and
+`export-photo-crops` leaves them out of training. Only the crop goes: the photo, its other crops
+and every decision stay (table `recovered_logo_crops`). A reviewer who moves a marked crop, or
+includes it after it was marked, puts it back. The list REPLACES the one before; an empty list
+undoes it.
+
 The release is never written. The server works on a layer beside it,
 `/srv/mycomap-vision/state/nightly/<release id>/` (a copy of the release's
 manifest, the nightly shards and iNat's answers). A new release starts a fresh

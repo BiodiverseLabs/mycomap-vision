@@ -286,7 +286,7 @@ function Tile({ tile, marks, edits, readOnly, reasons, reason, manual, save, onS
                 ) : null}
                 <div className="mt-1 flex items-center justify-between gap-1">
                   <span className="text-[11px] text-muted-foreground">
-                    {tile.crops.length > 1 ? `${c.n}: ` : ""}{cropShare(box(c), tile.width, tile.height)}% of photo
+                    {tile.crops.length > 1 ? `${c.n}: ` : ""}{cropShare(box(c), tile.width, tile.height)}% of photo{c.logo ? ", printed logo" : ""}
                   </span>
                   {readOnly ? (
                     <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold text-white ${on ? "bg-myco-green" : "bg-red-600"}`}>

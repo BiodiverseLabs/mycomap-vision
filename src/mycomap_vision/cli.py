@@ -1429,6 +1429,13 @@ def cmd_feedback(conn, args) -> None:
     if args.action == "slip-crops":                       # reads a copy; opens no Store
         _slip_crops(conn, args)
         return
+    if args.action == "logo-crops":                       # reads the manifest; opens no Store
+        from . import logo_crops
+        rows, counts = logo_crops.find(conn, args.backbone, Path(args.embeddings),
+                                       logo_crops.read_list(args.known), args.threshold)
+        logo_crops.write_list(rows, args.out)
+        print(json.dumps({"out": args.out, "rows": len(rows), **counts}, indent=2))
+        return
     if args.action in ("export-photo-exclusions", "export-photo-crops"):   # a copy; no Store
         from . import feedback_export
         key = Path(args.key_file).read_bytes().strip()
@@ -1476,7 +1483,8 @@ def cmd_feedback(conn, args) -> None:
                                   answer_key_groups=Path(args.answer_key_groups)
                                   if args.answer_key_groups else None,
                                   slip_crops=Path(args.slip_crops) if args.slip_crops else None,
-                                  priority=Path(args.priority) if args.priority else None)
+                                  priority=Path(args.priority) if args.priority else None,
+                                  logo_crops=Path(args.logo_crops) if args.logo_crops else None)
         print(json.dumps({"store": str(path), "seeds": out}, indent=2))
     elif args.action == "seed-nightly-tags":
         print(json.dumps({"store": str(path), **_seed_nightly_tags(conn, store, args)}, indent=2))
@@ -3148,6 +3156,9 @@ def main(argv: list[str] | None = None) -> int:
                                       "that would lose every photo; recovered_labels."
                                       "rank_priority): REPLACES the priority tranche; only "
                                       "marks items, after --slip-crops")
+    q.add_argument("--logo-crops", help="crops that show only a slip's printed logo "
+                                        "(recovered_labels.LOGO_COLUMNS): left out of Vision; "
+                                        "REPLACES the list before, only marks crops")
     q.add_argument("--blind-ratio", type=float, default=0.25)
     q.add_argument("--seed", type=int, default=20261018)
     q.add_argument("--store", help="the queue file (default <release root>/state/"
@@ -3241,6 +3252,14 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("--out", required=True, help="the TSV to write (and <out>.summary.json)")
     q.add_argument("--expect-key-fingerprint",
                    help="refuse unless HMAC(key, 'mycomap-e34') is this (the paper's pinned value)")
+    q = fsub.add_parser("logo-crops",
+                        help="list the crops in use that show only a slip's printed logo, by "
+                             "fingerprint (logo_crops.py): the file for `seed --logo-crops`")
+    q.add_argument("--known", required=True, help="the logo list so far (it is kept whole)")
+    q.add_argument("--backbone", required=True, help="the served model's name")
+    q.add_argument("--embeddings", required=True, help="that model's folder of shards")
+    q.add_argument("--threshold", type=float, default=0.55)
+    q.add_argument("--out", required=True)
     q = fsub.add_parser("slip-crops",
                         help="(a GPU machine) the specimen detector on photos people left out as "
                              "field slips, from a store COPY: writes the seed file for "

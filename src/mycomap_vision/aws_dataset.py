@@ -18,8 +18,11 @@ dollar. So the build runs there:
   copy (`research-releases/<id>/`, dataset_s3), and writes `result.json` last;
 - `mv dataset pull <id>` brings the release home (with its private part) and verifies it.
 
-It installs the trainer's lockfile (requirements/trainer.txt): the same Pillow as the laptop
-(12.3.0), so a derived image made later on the laptop matches the stored hash byte for byte.
+It installs the trainer's lockfile (requirements/trainer.txt), Pillow 13.0.0 since December
+2026. A derived image matches its stored hash byte for byte only under the Pillow the release
+was built with (its recipe's `library`): v1 was built with 12.3.0, and Pillow 13 resizes
+photos more than about twice as tall as wide with other rounding (30 of 5,000 v1 photos). The
+same goes for a dHash index (dhash.check_index refuses another Pillow's).
 """
 
 from __future__ import annotations

@@ -581,3 +581,12 @@ def test_the_model_libraries_never_replace_a_version_the_boxs_lock_pins():
     assert after["pillow"] == locked["pillow"]
     both = after.keys() & locked.keys()
     assert {n: after[n] for n in both} == {n: locked[n] for n in both}
+
+
+def test_the_trainer_and_the_box_resize_photos_with_the_same_pillow():
+    """The trainer makes the reference vectors, the box the query's: Pillow 13 resizes tall
+    photos with other rounding than 12.3.0, so the two locks move together."""
+    def pillow(name: str) -> str:
+        text = (config.REPO_ROOT / "requirements" / name).read_text(encoding="utf-8")
+        return re.search(r"^pillow==([^\s\\;]+)", text, re.M).group(1)
+    assert pillow("trainer.txt") == pillow("box.txt")

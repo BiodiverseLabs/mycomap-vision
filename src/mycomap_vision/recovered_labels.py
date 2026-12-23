@@ -223,8 +223,9 @@ def last_of(item: dict) -> dict | None:
 
 def kept(item: dict) -> list[int]:
     """The crop numbers the item keeps now: every crop while open (the default Include), else
-    its latest decision's."""
-    every = [c["n"] for c in crops_of(item)]
+    its latest decision's; never a crop marked as the slip's printed logo (mark_logos)."""
+    logos = item.get("logo_crops") or ()
+    every = [c["n"] for c in crops_of(item) if c["n"] not in logos]
     chosen, _ = read_value(last_of(item))
     if item["status"] == "open" or chosen is None:
         return every
@@ -262,7 +263,7 @@ def accepted_crops(store: fb.Store) -> dict[str, dict]:
     crop: the crops Vision uses."""
     slips = slip_exclusions(store)
     out = {}
-    for it in store.items_of(ITEM_TYPE):
+    for it in queue_items(store):
         if it["subject"] not in slips:
             continue
         ev = it.get("evidence") or {}
@@ -336,7 +337,9 @@ def tiles(items: list[dict], tranche: str = "all", status: str = "open", sort: s
                   "area": round((now[c["n"]][2] - now[c["n"]][0])
                                 * (now[c["n"]][3] - now[c["n"]][1])
                                 / max(1, ev.get("width", 1) * ev.get("height", 1)), 4),
-                  "decision": ("include" if c["n"] in keep else "reject") if decided else None}
+                  "logo": c["n"] in (it.get("logo_crops") or ()),
+                  "decision": ("include" if c["n"] in keep else "reject")
+                  if decided or c["n"] not in keep else None}
                  for c in crops_of(it)]
         if isinstance(slips, dict):
             reason = slips.get(it["subject"])
@@ -376,6 +379,114 @@ def tranche_counts(items: list[dict]) -> list[dict]:
                 c["open" if it["status"] == "open" else "decided"] += 1
         out.append({"code": code, **c})
     return out
+
+
+# --- crops of the slip's printed logo (Steve, 2026-12-22) ---------------------------------------
+# Many field slips carry a printed mushroom logo, and the detector proposed it as a specimen:
+# about 1,280 of 34,570 crops were nothing but the logo, each counted as a picture of the
+# record's species. A marked crop is left out of Vision (and of the training export); the photo,
+# its other crops and every decision stay as they are. Only the crop is marked, never a photo,
+# and a crop that shows a specimen beside the logo is not one. Any printed design counts.
+LOGO_COLUMNS = ("photo_key", "n", "l", "t", "r", "b", "score")
+LOGO_SCHEMA = """
+create table if not exists recovered_logo_crops (
+  subject text not null, n integer not null, box text not null, score real,
+  seed text not null, at real not null, primary key (subject, n)
+)
+"""
+LOGO_TOLERANCE = 0.002          # of the photo's side: the list's box is the crop's box now
+
+
+def logo_marks(conn) -> dict[str, dict[int, tuple[list[int], float]]]:
+    """photo key -> {crop number: (its box when marked, when)} (none before the first list)."""
+    import sqlite3
+    try:
+        rows = conn.execute("select subject, n, box, at from recovered_logo_crops").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    out: dict[str, dict] = {}
+    for subject, n, box, at in rows:
+        out.setdefault(subject, {})[n] = (json.loads(box), at)
+    return out
+
+
+def logo_crops(item: dict, marks: dict[int, tuple[list[int], float]]) -> set[int]:
+    """The item's crops that are only the printed logo now. A reviewer has the last word: a crop
+    whose box was moved off the marked one, or that a decision made AFTER the mark includes, is
+    an ordinary crop again. A decision from before the mark is not one about the logo: a page
+    save includes every crop nobody touched."""
+    now, last = boxes_now(item), last_of(item)
+    chosen, _ = read_value(last)
+    out = set()
+    for n, (box, at) in marks.items():
+        if now.get(n) != list(box):
+            continue
+        if last and item["status"] != "open" and last["at"] > at and n in (chosen or ()):
+            continue
+        out.add(n)
+    return out
+
+
+def mark_logos(items: list[dict], marks: dict[str, dict]) -> list[dict]:
+    """The items, each with a marked crop as a copy that says which ("logo_crops", which `kept`
+    leaves out). The store's own items are never changed: they are shared and cached."""
+    if not marks:
+        return items
+    return [{**it, "logo_crops": logo_crops(it, marks[it["subject"]])}
+            if it["subject"] in marks else it for it in items]
+
+
+def queue_items(store: fb.Store) -> list[dict]:
+    """Every Recovered labels item, its logo crops marked."""
+    return mark_logos(store.items_of(ITEM_TYPE), logo_marks(store.conn))
+
+
+def seed_logo_crops(store: fb.Store, path) -> dict:
+    """Mark the crops listed at `path` (LOGO_COLUMNS; boxes as fractions of the photo, as
+    feedback_photo_crops holds them) as the slip's printed logo. The list REPLACES the one before
+    (an empty list clears it) and only marks: no item or decision is added, changed or
+    reopened. A crop the queue does not hold ("no_crop"), or whose box is no longer the listed
+    one ("moved": a reviewer placed it), is not marked. Written whole or not at all."""
+    import hashlib
+    import time
+    from pathlib import Path
+    data = Path(path).read_bytes()
+    reader = csv.DictReader(data.decode("utf-8").splitlines(), delimiter="\t")
+    if missing := set(LOGO_COLUMNS) - set(reader.fieldnames or []):
+        raise fb.FeedbackError(f"the logo list has no {', '.join(sorted(missing))} column")
+    items = {it["subject"]: it for it in store.items_of(ITEM_TYPE)}
+    now, name = time.time(), Path(path).name
+    marks, seen, counts = [], set(), {"no_crop": 0, "moved": 0}
+    rows = list(reader)
+    for r in rows:
+        try:
+            key, n = r["photo_key"].strip(), int(r["n"])
+            box, score = [float(r[k]) for k in "ltrb"], float(r["score"])
+        except (AttributeError, TypeError, ValueError):
+            raise fb.FeedbackError(f"the logo list's line for {r.get('photo_key') or '?'} is not "
+                                   "a crop: photo_key, n, l, t, r, b, score") from None
+        if (key, n) in seen:
+            raise fb.FeedbackError(f"{key} crop {n} is in the logo list twice")
+        seen.add((key, n))
+        it = items.get(key)
+        ev = (it or {}).get("evidence") or {}
+        w, h = int(ev.get("width") or 0), int(ev.get("height") or 0)
+        current = boxes_now(it).get(n) if it and w and h else None
+        if current is None:
+            counts["no_crop"] += 1
+        elif max(abs(c / s - b) for c, s, b in zip(current, (w, h, w, h), box)) > LOGO_TOLERANCE:
+            counts["moved"] += 1
+        else:
+            marks.append((key, n, json.dumps(current), score, name, now))
+    with store._lock, store.conn:
+        store.conn.execute(LOGO_SCHEMA)
+        store.conn.execute("delete from recovered_logo_crops")
+        store.conn.executemany("insert into recovered_logo_crops values (?,?,?,?,?,?)", marks)
+        store.conn.execute("insert or replace into seeds values (?,?,?,?,?)",
+                           (name, hashlib.sha256(data).hexdigest(), len(rows), len(marks), now))
+    store.notify("seed")
+    return {"seed": name, "sha256": hashlib.sha256(data).hexdigest(), "rows": len(rows),
+            "marked": len(marks), "photos": len({m[0] for m in marks}), **counts}
 
 
 # --- the priority tranche (Steve, 2026-11-01) --------------------------------------------------
