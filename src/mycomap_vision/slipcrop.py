@@ -252,6 +252,15 @@ def version(grow: float | None = None) -> str:
 
 # --- the detector (transformers + torch, loaded on first use) -----------------------------------
 
+def gray_padding(image_processor):
+    """OWLv2's photo processor, padding a photo to a square with mid-gray, as OWLv2 was made
+    to be used and as transformers 4 did. transformers 5 (5.24.1 to 5.27.1 checked) pads with
+    black, which moved the crops of about a third of the photos (2026-12-23)."""
+    pad = image_processor.pad
+    image_processor.pad = lambda image: pad(image, constant_value=0.5)
+    return image_processor
+
+
 @dataclass
 class Detector:
     device: str = "cpu"
@@ -268,11 +277,14 @@ class Detector:
             torch.set_num_threads(self.threads)
         dt = torch.float16 if self.device == "cuda" else torch.float32
         self._m = {"torch": torch, "dt": dt,
-                   "owl_p": Owlv2Processor.from_pretrained(OWL_MODEL),
-                   "owl": Owlv2ForObjectDetection.from_pretrained(OWL_MODEL, torch_dtype=dt)
+                   "owl_p": Owlv2Processor.from_pretrained(OWL_MODEL, backend="pil"),
+                   # eager attention and the "pil" processors: what the crops were made with
+                   "owl": Owlv2ForObjectDetection.from_pretrained(
+                       OWL_MODEL, dtype=dt, attn_implementation="eager")
                    .eval().to(self.device),
-                   "sam_p": SamProcessor.from_pretrained(SAM_MODEL),
-                   "sam": SamModel.from_pretrained(SAM_MODEL, torch_dtype=dt).eval().to(self.device)}
+                   "sam_p": SamProcessor.from_pretrained(SAM_MODEL, backend="pil"),
+                   "sam": SamModel.from_pretrained(SAM_MODEL, dtype=dt).eval().to(self.device)}
+        gray_padding(self._m["owl_p"].image_processor)
         return self._m
 
     def _put(self, batch):
@@ -293,7 +305,7 @@ class Detector:
             o.logits, o.pred_boxes = o.logits.float().cpu(), o.pred_boxes.float().cpu()
             # OWLv2 pads the photo to a square at the bottom/right: boxes are on that square
             s = max(W, H)
-            res = m["owl_p"].post_process_object_detection(
+            res = m["owl_p"].image_processor.post_process_object_detection(
                 o, threshold=min(0.05, self.grow or 0.05), target_sizes=torch.tensor([[s, s]]))[0]
         dets = [([min(max(v, 0.0), (W, H, W, H)[i]) for i, v in enumerate(b)], sc, kinds[lb])
                 for b, sc, lb in zip(res["boxes"].tolist(), res["scores"].tolist(),

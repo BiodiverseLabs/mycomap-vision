@@ -7,6 +7,8 @@ paper's exclusion export never changes because of a crop."""
 import io
 import json
 import sqlite3
+import sys
+import types
 
 import numpy as np
 import pytest
@@ -1048,3 +1050,44 @@ def test_a_held_records_crops_cannot_be_decided_and_the_job_never_reads_its_phot
         rl.batch_decide(s, [{"item_id": item_of(s, "inat:2")["id"], "include": []}], ME)
     check = rl.v1_check({"10": "train", "11": "train"}, s.gate)
     assert check({"record_key": "10"}) is None and check({"record_key": "11"}) == "seal: held"
+
+
+def test_the_detector_pads_photos_with_gray_and_uses_the_processors_its_crops_were_made_with(
+        monkeypatch):
+    """transformers 5 pads OWLv2's photos with black and defaults to other image processors:
+    either moves the crops (slipcrop.gray_padding)."""
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(float16="f16", float32="f32"))
+    asked = {}
+
+    class Pads:
+        def pad(self, image, constant_value=0.0):
+            return image, constant_value
+
+    class Model:
+        def eval(self):
+            return self
+
+        def to(self, device):
+            return self
+
+    def loads(name, what):
+        def from_pretrained(_repo, **k):
+            asked[name] = k
+            return what
+        return types.SimpleNamespace(from_pretrained=from_pretrained)
+    owl = types.SimpleNamespace(image_processor=Pads())
+    fake = types.ModuleType("transformers")
+    fake.Owlv2Processor, fake.SamProcessor = loads("owl_p", owl), loads("sam_p", object())
+    fake.Owlv2ForObjectDetection, fake.SamModel = loads("owl", Model()), loads("sam", Model())
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    m = slipcrop.Detector()._load()
+    assert m["owl_p"].image_processor.pad("photo") == ("photo", 0.5)
+    assert asked["owl_p"]["backend"] == asked["sam_p"]["backend"] == "pil"
+    assert asked["owl"]["attn_implementation"] == "eager"
+
+
+def test_gray_padding_changes_only_the_processor_it_is_given():
+    class Pads:
+        def pad(self, image, constant_value=0.0):
+            return constant_value
+    assert slipcrop.gray_padding(Pads()).pad("photo") == 0.5 and Pads().pad("photo") == 0.0
