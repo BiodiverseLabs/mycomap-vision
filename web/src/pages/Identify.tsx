@@ -46,6 +46,8 @@ import { keptLine, liveRuns, RUN_ID, runPath, runPhotos } from "@/lib/runLink";
 
 // The map (Leaflet) loads only when someone opens it: the Identify page stays light.
 const LocationPicker = lazy(() => import("@/components/LocationPicker"));
+import { Link } from "wouter";
+import { CHECK_LIST_PATH } from "@/lib/checkList";
 import { identifyGate, LIKELY_COPY, SAFETY_LINE, SEQUENCING_URL } from "@/lib/publicView";
 import { capitalize, plainMethod, publicMethodLabel, publicModelName } from "@/lib/publicNames";
 import { SafetyNote } from "@/components/SafetyNote";
@@ -493,6 +495,11 @@ function LinkBox({ value, setValue, pending, waiting, disabled, signIn, onRun, f
           : typed && !parsed ? "Paste a link to one observation, e.g. inaturalist.org/observations/123 or mushroomobserver.org/123."
             : parsed ? `${sourceName(parsed.source)} observation ${parsed.id}: Vision reads its photos, place and date.`
               : "Vision reads the observation's photos, place and date itself."}
+      </p>
+      <p className="text-xs">
+        <Link href={CHECK_LIST_PATH} className="text-[#4a3728] underline decoration-dotted underline-offset-2 hover:text-myco-green" data-testid="link-check-list">
+          Have several? Check a list of observations
+        </Link>
       </p>
     </div>
     </div>

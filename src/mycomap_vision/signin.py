@@ -133,8 +133,8 @@ TREES_API = "/api/trees/"
 
 
 # What identifying posts to, and a photo sent ahead of it (heldphotos.py).
-IDENTIFY_API = ("/api/identify", "/api/identify/observation", "/api/identify/photo",
-                "/api/identify/photo/drop")
+IDENTIFY_API = ("/api/identify", "/api/identify/observation", "/api/identify/bulk",
+                "/api/identify/photo", "/api/identify/photo/drop")
 
 
 def public_page(method: str, path: str) -> bool:

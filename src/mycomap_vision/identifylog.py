@@ -53,12 +53,13 @@ FILE = "identify-log.sqlite"
 # Where an answer was given (docs/api.md §11).
 SITE_UPLOAD = "site_upload"                  # POST /api/identify (the Identify page, photos)
 SITE_OBSERVATION = "site_observation"        # POST /api/identify/observation ("from a link")
+SITE_BULK = "site_bulk"                      # POST /api/identify/bulk (one of a list)
 V1_IDENTIFY = "v1_identify"                  # POST /api/v1/identify (photos)
 V1_OBSERVATION = "v1_observation"            # POST /api/v1/identify/{inat|mo}/{id}
 V1_ANSWERS = "v1_answers"                    # GET /api/v1/answers/{inat|mo}/{id} (kept only)
 APP_SESSION = "app_session"                  # /api/v1/sessions: each new combined answer
 FEEDBACK_RESCORE = "feedback_rescore"        # Human Feedback's reveal and refresh
-PATHS = (SITE_UPLOAD, SITE_OBSERVATION, V1_IDENTIFY, V1_OBSERVATION, V1_ANSWERS,
+PATHS = (SITE_UPLOAD, SITE_OBSERVATION, SITE_BULK, V1_IDENTIFY, V1_OBSERVATION, V1_ANSWERS,
          APP_SESSION, FEEDBACK_RESCORE)
 
 LIVE = "live"

@@ -48,7 +48,7 @@ from .embed import SCHEMA as EMBED_SCHEMA
 from .embed import _crops_sql as embed_crops_sql
 from .embed import normalise, photos_per_second
 from .guards import (MAX_FILE_BYTES, MAX_PHOTOS, MAX_REQUEST_BYTES, SITE_KINDS, Gate, Limits,
-                     RateLimiter, TooLarge)
+                     Line, LineFull, RateLimiter, TooLarge)
 from .identify import PHOTO_INFO_SQL, Identifier, NoBaseVector, NotTrainedHere, photo_info_rows
 from .identify import left_out_photos as left_out_of
 from .licenses import photo_url
@@ -4664,6 +4664,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     raise HTTPException(429, "too many identifications from this address; "
                                              f"try again in {int(wait) + 1} s",
                                         headers={"Retry-After": str(int(wait) + 1)})
+                return answer_observation(request, payload)
+
+            def answer_observation(request: Request, payload: dict, bulk: bool = False) -> dict:
+                """The answer to one observation, kept or fresh. `bulk`: one of a list
+                (identify_bulk): behind people waiting for one answer, without the asker's own
+                collections, iNat's suggestions or a link card, none of which a list shows."""
+                path = identifylog.SITE_BULK if bulk else identifylog.SITE_OBSERVATION
                 source = payload.get("source")
                 number = byobservation.valid_id(str(payload.get("id") or ""))
                 if source not in byobservation.SOURCES or number is None:
@@ -4698,7 +4705,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 # keeps the site's answer too): served under whichever version it was given
                 # until someone runs it again (Steve, 2026-10-19).
                 held = [] if rerun else [answer_cache.held(k) for k in keys]
-                linked = linked_of(request)
+                linked = None if bulk else linked_of(request)
                 request_person = person(request)
 
                 def may_show(info) -> bool:
@@ -4735,12 +4742,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         mine["answered"] = h.about(version)
                         results.append(mine)
                     run = observation_run(request_person, keys, held, wanted, view, timer,
-                                          held[0].payload["observation"])
-                    inat_key = start_inat_reading(request_person, source, number,
-                                                  (run or {}).get("id"), inat_ref, use_place)
+                                          held[0].payload["observation"], card=not bulk)
+                    inat_key = None if bulk else start_inat_reading(
+                        request_person, source, number, (run or {}).get("id"), inat_ref,
+                        use_place)
                     inat_kept(inat_key, (run or {}).get("id"), request_person)
                     for (backbone, method), key, h in zip(wanted, keys, held):
-                        log_answer(identifylog.SITE_OBSERVATION, fresh=False, source=source,
+                        log_answer(path, fresh=False, source=source,
                                    observation_id=number, answer_key=key,
                                    answers_version=h.version, model=f"{backbone}/{method}",
                                    release=h.payload.get("release"),
@@ -4785,14 +4793,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 # photos as read, the public place rounded (none when iNat obscures it).
                 inat_key = (start_inat(request_person, images, None, inat_ref,
                                        inat_suggest.public_place(obs) if use_place else None)
-                            if source == "inat" else None)
+                            if source == "inat" and not bulk else None)
 
-                if not in_flight.enter():
+                # A list has one find here at a time (bulk_line), so it never takes one of the
+                # places people's own identifications share.
+                if not bulk and not in_flight.enter():
                     raise HTTPException(503, "busy identifying other photos; try again shortly",
                                         headers={"Retry-After": "10"})
                 try:
                     try:
-                        model_queue.admit(interactive=True)
+                        model_queue.admit(interactive=not bulk)
                     except workqueue.Busy as e:
                         raise HTTPException(503, "busy identifying other photos; try again "
                                                  "shortly",
@@ -4827,13 +4837,15 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         deep: list = []
                         results.append(embed_and_score(
                             ident, backbone, images, context, may_show, timer,
+                            interactive=not bulk,
                             hidden=hidden if len(hidden) else None, n_specimens=yours.POOL,
                             vectors=vectors, include=counted_anyway, deep=deep,
                             other_life=True))
                         scored.append((ident, vectors[0] if vectors else None, hidden))
                         frozen.append((deep, bool(len(own)), int(len(hidden)), this_used))
                 finally:
-                    in_flight.leave()
+                    if not bulk:
+                        in_flight.leave()
                 about = {
                         "source": source, "id": number,
                         "url": sources.record_url(source, number),
@@ -4864,7 +4876,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     answered.append(mine)
                 run = observation_run(request_person, keys,
                                       [answer_cache.held(k) for k in keys], wanted, view,
-                                      timer, about)
+                                      timer, about, card=not bulk)
                 inat_kept(inat_key, (run or {}).get("id"), request_person)
                 release = model_card().get("version")
                 for (backbone, method), version, pooled, (deep, own_m, left_m, used_m) in zip(
@@ -4878,7 +4890,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                   date_used=bool(used_m.get("date_from")),
                                   excluded_reference=own_m, left_out_photos=left_m)
                 for (backbone, method), key, version in zip(wanted, keys, versions):
-                    log_answer(identifylog.SITE_OBSERVATION, fresh=True, source=source,
+                    log_answer(path, fresh=True, source=source,
                                observation_id=number, answer_key=key, answers_version=version,
                                model=f"{backbone}/{method}", release=release,
                                asked_by=identifylog.site_asker(request_person),
@@ -4889,6 +4901,46 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         **({"run": run} if run else {}),
                         **({"inat": inat} if inat is not None else {}),
                         "timing": timer.block()}
+
+            # POST /api/identify/bulk (the Check a list page): one observation of a list, in
+            # short: Vision's answer, its run link and mycomap.org's collection
+            # recommendation. The page sends the list one at a time, and every list on the site
+            # shares one line (bulk_line), so a shipment never crowds out a person's own find.
+            bulk_rate = RateLimiter(BULK_PER_HOUR, 3600.0)
+            bulk_line = Line(BULK_WAITING, BULK_WAIT_SECONDS)
+
+            @app.post("/api/identify/bulk")
+            def identify_bulk(request: Request, payload: dict = Body(...)):
+                who = person(request)
+                wait = bulk_rate.check(str((who or {}).get("sub") or (
+                    request.client.host if request.client else "unknown")))
+                if wait:
+                    raise HTTPException(429, "too many observations checked in the last hour",
+                                        headers={"Retry-After": str(int(wait) + 1)})
+                asked = {k: payload.get(k) for k in ("source", "id", "rerun")}
+                try:
+                    with bulk_line.turn():
+                        body = answer_observation(request, asked, bulk=True)
+                except LineFull:
+                    raise HTTPException(503, "busy checking other lists; try again shortly",
+                                        headers={"Retry-After": "10"}) from None
+                run = body.get("run")
+                kept = run_store.get(run["id"]) if run and run_store is not None else None
+                advice = (find_context.recommendation(run["id"], kept)
+                          if find_context is not None and kept is not None
+                          else {"status": "unavailable"})
+                result = body["results"][0]
+                about = body["observation"]
+                return JSONResponse({
+                    "observation": {**{k: about.get(k) for k in (
+                        "source", "id", "url", "photos", "photos_used", "excluded_reference",
+                        "left_out_photos")},
+                        "photo": next((u for u in about.get("photos_shown") or [] if u), None)},
+                    "result": {k: result.get(k) for k in (
+                        "ranks", "likely", "gate", "photos", "other_life",
+                        "confidence_withheld")},
+                    "run": run, "cached": body["cached"], "answered": body["answered"],
+                    "recommendation": advice}, headers={"Cache-Control": "no-store"})
 
     # The app's observation sessions (docs/api.md §3.3, sessions.py): photos sent one at a
     # time as they're taken; each answer is the combined answer over all of them,
@@ -5248,6 +5300,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
     return app
 
+
+# Check a list (POST /api/identify/bulk): observations one person may check in an hour, and the
+# one line every list shares: how many may wait in it, and for how long (seconds; under the
+# proxy's own limit with the find's answer after it).
+BULK_PER_HOUR = 300
+BULK_WAITING = 6
+BULK_WAIT_SECONDS = 45.0
 
 ASSET_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
 

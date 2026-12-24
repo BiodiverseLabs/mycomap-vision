@@ -164,3 +164,21 @@ class FindContext:
                     del self.kept[k]
             self.kept[key] = (now, got)
         return got
+
+    def recommendation(self, rid: str, run: dict) -> dict:
+        """The run's collection recommendation for the Check a list page, or why there is none:
+        {"status": "ready", "importance": ...}, or "not_fungus", "no_place", "no_owner" (a run
+        nobody signed in made, which mycomap.org rates for no one) or "unavailable"."""
+        parts = run.get("models") or []
+        gate = ((parts[0].get("result") or {}).get("gate") or {}) if parts else {}
+        if gate.get("verdict") == "not_fungus":
+            return {"status": "not_fungus"}
+        used = run.get("context_used") or {}
+        if used.get("latitude") is None or used.get("longitude") is None:
+            return {"status": "no_place"}
+        if not (run.get("owner") or {}).get("id"):
+            return {"status": "no_owner"}
+        got = self.for_run(rid, run)
+        if got is None or got["importance"] is None:
+            return {"status": "unavailable"}
+        return {"status": "ready", "importance": got["importance"]}

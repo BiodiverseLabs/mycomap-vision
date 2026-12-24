@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict, deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
@@ -107,6 +108,40 @@ class Gate:
     def leave(self) -> None:
         with self.lock:
             self.active -= 1
+
+
+class LineFull(RuntimeError):
+    """No turn within the wait, or too many already waiting for one."""
+
+
+class Line:
+    """One at a time, the rest waiting their turn: at most `max_waiting` of them, each for
+    `seconds` at most (LineFull). Waiting, not being refused, is what lets two lists sent one
+    observation after another take turns."""
+
+    def __init__(self, max_waiting: int, seconds: float):
+        self.max_waiting, self.seconds = max_waiting, seconds
+        self.waiting = 0
+        self.count = threading.Lock()
+        self.busy = threading.Lock()
+
+    @contextmanager
+    def turn(self):
+        with self.count:
+            if self.waiting >= self.max_waiting and self.busy.locked():
+                raise LineFull
+            self.waiting += 1
+        try:
+            got = self.busy.acquire(timeout=self.seconds)
+        finally:
+            with self.count:
+                self.waiting -= 1
+        if not got:
+            raise LineFull
+        try:
+            yield
+        finally:
+            self.busy.release()
 
 
 def _names(value: str | None) -> set[str] | None:

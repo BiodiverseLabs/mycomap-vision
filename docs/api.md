@@ -885,6 +885,7 @@ observation number only on the v1 path, and run links cover the site only.
 |---|---|
 | `site_upload` | the Identify page answers uploaded photos (one row per model) |
 | `site_observation` | the Identify page answers an iNat or MO link, fresh or kept |
+| `site_bulk` | the Check a list page (`/check-list`) answers one observation of a list, fresh or kept |
 | `v1_identify` | `POST /api/v1/identify` |
 | `v1_observation` | `POST /api/v1/identify/{inat\|mo}/{id}`, fresh or kept |
 | `v1_answers` | `GET /api/v1/answers/{inat\|mo}/{id}` serves a kept answer |
