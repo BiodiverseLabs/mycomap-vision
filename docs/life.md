@@ -37,6 +37,7 @@ and the caller decides. The field is `null` for other finds, and absent while th
 | `region` | optional: two-letter code of a US state or Canadian province. Coordinates are not read |
 | `client_ref` | optional: the caller's id for the find, up to 64 characters |
 | `second_opinion` | optional: `false` to leave iNaturalist out |
+| `chances` | optional: `true` to get each name's `chance` ([below](#percentages-only-when-asked-for)) |
 
 Refusals: 400 `too_many_photos`, 400 `bad_request` (unknown `region`, long `client_ref`), 413,
 415, 429 and 503 as on `/identify`, and 503 `not_served` when no served model is on BioCLIP 2.5.
@@ -75,9 +76,17 @@ or isn't sure; `agrees_on` (`species`, `genus` or `null`) tells those apart. Nei
 - Each photo is a call of mycomap.org's daily iNaturalist budget (3,000, shared with the
   suggestions for fungi). Past it the status is `unavailable`.
 
-## Why no percentages
+## Percentages only when asked for
 
-No chance of ours is stated. With a state they were too high when measured: 75% stated, 69% right.
+No chance is stated unless the request says `chances=true`. Then `answer`, `likely_genus` and each
+of the `suggestions` has a `chance` from 0 to 1; a genus's is the sum of its species. They are not
+calibrated. With a state they were too high when measured: 75% stated, 69% right.
+
+A fungus has no `chance`, also when asked for: the field is absent from an `answer` or suggestion
+whose `kind` is `fungus` and from a `likely_genus` of fungi. `/identify` states its own for them.
+Lichens are a kind of their own here and have one.
+
+mycomap.org asks for them so the app's Ecology form can show them (Steve, 2026-12-26).
 
 ## How finely it names
 

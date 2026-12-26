@@ -78,7 +78,7 @@ def register(app: FastAPI, *, identifier: life.LifeIdentifier,
     @app.post(PATH)
     def identify_life(request: Request, photos: list[UploadFile] = File([]),
                       region: str = Form(""), client_ref: str | None = Form(None),
-                      second_opinion: bool = Form(True)):
+                      second_opinion: bool = Form(True), chances: bool = Form(False)):
         timer = apiv1.Timer()
         cred: apiv1.Credential = request.state.credential
         if not 1 <= len(photos) <= life.MAX_PHOTOS:
@@ -107,7 +107,7 @@ def register(app: FastAPI, *, identifier: life.LifeIdentifier,
             images = [image for image, _ in read_photos(photos, timer)]
             request_id = "r_" + secrets.token_urlsafe(12)
             asked = ask_inat(cred, images, request_id) if second_opinion else None
-            out = identifier.identify(vectors(images, rank, timer), where)
+            out = identifier.identify(vectors(images, rank, timer), where, with_chances=chances)
         except NoTreeVector as e:
             note(f"[life] not served: {e}")
             raise apiv1.V1Error(503, "not_served", "other living things can't be named here "
