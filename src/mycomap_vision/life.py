@@ -23,7 +23,8 @@ From the photos to an answer:
 
 The chances are given only to a caller that asks for them (`chances`; Steve, 2026-12-26, for the
 app's Ecology form). Measured on 2026-12-16, they were too high once the place was used (75%
-stated, 69% right).
+stated, 69% right). A fungus never has one here (Steve, 2026-12-26: "hide the percentages for
+mushrooms"): the fungus answers state their own, calibrated.
 
 The list is made from the measurement's own files by `build` and is not in this repo or in a
 release: it is a folder of its own (MV_LIFE_DIR). It holds names and counts of records by state,
@@ -163,10 +164,13 @@ class LifeIdentifier:
 
     # --- the answer -----------------------------------------------------------------------
 
-    def chance_of(self, chances: list[np.ndarray], rank: int, tid: int) -> float:
-        """The chance of one taxon, as stated: 0 to 1, to three places."""
+    def chance_of(self, chances: list[np.ndarray], rank: int, tid: int) -> dict:
+        """{"chance"} of one taxon, as stated: 0 to 1, to three places. Empty for a fungus (the
+        module's note); lichens are a kind of their own and have one."""
         at = np.flatnonzero(self._ids[rank] == tid)
-        return round(min(1.0, float(chances[rank][at].sum())), 3)
+        if KINDS[self._kind[rank][at[0]]] == FUNGUS:
+            return {}
+        return {"chance": round(min(1.0, float(chances[rank][at].sum())), 3)}
 
     def decide(self, chances: list[np.ndarray], rule: Rule) -> dict | None:
         """The finest rank the photos support, or None."""
@@ -213,7 +217,7 @@ class LifeIdentifier:
         """The answer for the photos of one thing: {"summary", "answer", "likely_genus",
         "suggestions", "message", "hint", "region"}, and for the caller to take out, "given"
         (what second_opinion leaves out) and "names_compared". `with_chances` adds a `chance` to
-        every name; without it none is stated (the module's note)."""
+        every name but a fungus's; without it none is stated (the module's note)."""
         if region is not None and region not in self.regions:
             raise ValueError(f"unknown state or province {region!r}")
         rule = self.plain if region is None else self.placed
@@ -229,12 +233,12 @@ class LifeIdentifier:
                        for i in listed]
         if with_chances:
             if answer:
-                answer["chance"] = self.chance_of(chances, RANKS.index(answer["rank"]),
-                                                  answer["inat_taxon_id"])
+                answer |= self.chance_of(chances, RANKS.index(answer["rank"]),
+                                         answer["inat_taxon_id"])
             if genus:
-                genus["chance"] = self.chance_of(chances, GENUS, genus["inat_taxon_id"])
+                genus |= self.chance_of(chances, GENUS, genus["inat_taxon_id"])
             for s in suggestions:
-                s["chance"] = self.chance_of(chances, SPECIES, s["inat_taxon_id"])
+                s |= self.chance_of(chances, SPECIES, s["inat_taxon_id"])
         # What it looks like decides the hint, also when no rank is sure.
         kind = answer["kind"] if answer else (suggestions[0]["kind"] if suggestions else None)
         message = UNSURE if answer is None else None

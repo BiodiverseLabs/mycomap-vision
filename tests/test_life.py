@@ -1,5 +1,6 @@
 """Names for other living things: life.py's answer and POST /api/v1/identify/life."""
 
+import dataclasses
 import json
 import threading
 
@@ -299,15 +300,40 @@ def test_a_caller_that_asks_gets_each_name_s_chance_and_the_same_names(client):
     pytest.importorskip("torch")
     plain = ask(client, TWO_BEETLES).json()
     asked = ask(client, TWO_BEETLES, chances="true").json()
-    names = [s["chance"] for s in asked["suggestions"]]
+    names = [s["chance"] for s in asked["suggestions"] if s["kind"] != "fungus"]
     assert names == sorted(names, reverse=True) and 0 < sum(names) <= 1.001
     # A genus holds its species: never less likely than one of them.
     assert 1 >= asked["likely_genus"]["chance"] >= names[0]
     assert 0 < asked["answer"]["chance"] <= 1
     for block in (asked["answer"], asked["likely_genus"], *asked["suggestions"]):
-        del block["chance"]
+        block.pop("chance", None)
     for k in ("answer", "likely_genus", "suggestions", "summary", "message", "hint"):
         assert asked[k] == plain[k]
+
+
+def test_a_fungus_has_no_chance_also_when_asked_for(client):
+    pytest.importorskip("torch")
+    plain = ask(client, MUSHROOM).json()
+    asked = ask(client, MUSHROOM, chances="true").json()
+    assert asked["answer"]["kind"] == "fungus" and asked["likely_genus"]["name"] == "Taxon 310"
+    assert "chance" not in asked["answer"] and "chance" not in asked["likely_genus"]
+    assert {s["kind"]: "chance" in s for s in asked["suggestions"]} == {
+        "fungus": False, "insect": True, "slime_mold": True}
+    for k in ("answer", "likely_genus", "summary", "message", "hint"):
+        assert asked[k] == plain[k]
+
+
+def test_a_fungus_named_only_above_genus_has_no_chance_and_a_lichen_has_one():
+    pytest.importorskip("torch")
+    lines = identifier()
+    above = dataclasses.replace(lines, finest=np.array([0, 0, 2, 2, 0], np.int8))
+    out = above.identify(photo(n4=1.0)[None], with_chances=True)
+    assert out["answer"]["rank"] == "family" and "chance" not in out["answer"]
+    lichen = dataclasses.replace(lines, kind=np.where(
+        lines.kind == life.KINDS.index(life.FUNGUS), life.KINDS.index(life.LICHEN), lines.kind))
+    out = lichen.identify(photo(n4=1.0)[None], with_chances=True)
+    assert out["answer"]["kind"] == "lichen"
+    assert all("chance" in b for b in (out["answer"], out["likely_genus"], *out["suggestions"]))
 
 
 def test_it_never_calls_itself_mycomap_s_model_or_names_the_one_underneath(client):
