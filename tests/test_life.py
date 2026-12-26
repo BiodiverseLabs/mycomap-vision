@@ -287,12 +287,27 @@ def test_nobody_without_a_token_does(client):
     assert ask(client, BEETLE, headers={}).status_code == 401
 
 
-def test_no_chance_and_no_place_finer_than_a_state_is_ever_given(client):
+def test_no_chance_unless_asked_for_and_no_place_finer_than_a_state_is_ever_given(client):
     pytest.importorskip("torch")
     r = ask(client, TWO_BEETLES, region="IN", latitude="39.7684", longitude="-86.1581")
     text = json.dumps({k: v for k, v in r.json().items() if k != "timing"}).lower()
     assert r.status_code == 200 and "39.7" not in text and "86.1" not in text
     assert not any(w in text for w in ("confidence", "chance", "score", "percent", "probab"))
+
+
+def test_a_caller_that_asks_gets_each_name_s_chance_and_the_same_names(client):
+    pytest.importorskip("torch")
+    plain = ask(client, TWO_BEETLES).json()
+    asked = ask(client, TWO_BEETLES, chances="true").json()
+    names = [s["chance"] for s in asked["suggestions"]]
+    assert names == sorted(names, reverse=True) and 0 < sum(names) <= 1.001
+    # A genus holds its species: never less likely than one of them.
+    assert 1 >= asked["likely_genus"]["chance"] >= names[0]
+    assert 0 < asked["answer"]["chance"] <= 1
+    for block in (asked["answer"], asked["likely_genus"], *asked["suggestions"]):
+        del block["chance"]
+    for k in ("answer", "likely_genus", "suggestions", "summary", "message", "hint"):
+        assert asked[k] == plain[k]
 
 
 def test_it_never_calls_itself_mycomap_s_model_or_names_the_one_underneath(client):
