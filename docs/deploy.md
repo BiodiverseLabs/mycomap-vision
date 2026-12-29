@@ -677,7 +677,11 @@ snapshot, 2026-10-12 13:17:51 UTC (`MV_PROSPECTIVE_SEAL`; set it to `off` only a
 paper's freeze). Turning it off opens only the photo queues (Photos that show no specimen, Photo
 views: `feedback.POST_SEAL_QUEUES`); every other queue keeps the fixed seal until submission,
 because public Human Feedback shows Vision's answers beside their names (the paper coordinator,
-15 Nov 2026). A private hold list (`MV_FEEDBACK_HOLD_KEYS`, pinned by `MV_FEEDBACK_HOLD_SHA256`)
+15 Nov 2026). The photo queues in turn stop at the v2 test's cut-off, 2027-01-15 00:00 UTC
+(`cutoff.S2`), whatever the setting says: a record first validated at or after it is
+refused, and so is one whose dates can't place it before it. The nightly keeps the tags it
+could not queue and queues them once that stop is lifted, a code change made after the test
+is scored. A private hold list (`MV_FEEDBACK_HOLD_KEYS`, pinned by `MV_FEEDBACK_HOLD_SHA256`)
 keeps its records out of every queue whatever the seal. Every way an item is added goes through
 the seal:
 

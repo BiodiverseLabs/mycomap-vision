@@ -139,6 +139,8 @@ Every candidate gets exactly one reason (the first that applies), so the counts 
 | `source_com_sequence` | .com Sequences: no photos of their own |
 | `source_genbank`, `source_unknown` | no photos of their own |
 | `held_out` | listed in `benchmark_holdouts` (a sealed benchmark) |
+| `after_cutoff` | first validated at or after the v2 test's cut-off, 2027-01-15 00:00 UTC (`cutoff.S2`). Every release but a test release, drafts too; no option turns it off |
+| `cutoff_unsure` | its dates can't place it before that cut-off: only a green day of 14 or 15 January 2027, a moment that can't be read, or no date at all |
 | `not_north_america` | outside North America (Steve, 2026-10-09: North America only, as today; fetch-inat and fetch-mo read North America only, so these were never fetched) |
 | `not_fetched` | no iNat / MO details read for it yet |
 | `missing_at_source` | the iNat or MO observation is gone, private or not returned (status `missing`) |

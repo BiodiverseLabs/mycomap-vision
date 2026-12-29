@@ -53,7 +53,8 @@ DEFAULT_VAL_WEEKS = 8
 
 # The order reasons are tried in: a record or photo gets the first that applies.
 RECORD_REASONS = ("source_mycoportal", "source_com_sequence", "source_genbank",
-                  "source_unknown", "held_out", "not_north_america", "not_fetched",
+                  "source_unknown", "held_out", "after_cutoff", "cutoff_unsure",
+                  "not_north_america", "not_fetched",
                   "missing_at_source",
                   "label_conflict", "no_label", "guest", "nonfungal_label", "review",
                   "crosspost_twin", "no_photos", "ok")
@@ -481,14 +482,19 @@ def _photo_key(source: str, manifest_id: int, source_photo_id) -> str:
 
 def collect(conn: sqlite3.Connection, *, review_records: dict | None = None,
             review_photos: dict | None = None, north_america_only: bool = True,
-            only_keys: set[str] | None = None, need_original: bool = True) -> Built:
+            only_keys: set[str] | None = None, need_original: bool = True,
+            before_cutoff: bool = False) -> Built:
     """Every candidate record and photo from a manifest (a private copy), with labels,
     inclusion reasons and photos' originals. Splits are assigned afterwards.
 
     `need_original` False (counting only, never a build: v1_test_count): a photo with no
     kept original that was downloaded (photos.status 'done'; the server box embeds and
-    keeps no original) goes on through the other photo rules instead of `no_original`."""
-    from . import guests, holdouts, names, taxonomy
+    keeps no original) goes on through the other photo rules instead of `no_original`.
+
+    `before_cutoff` (every release that can be trained on): a record first validated at or after
+    the v2 test's cut-off is left out as `after_cutoff`, and one whose dates can't place it before
+    the cut-off as `cutoff_unsure` (cutoff.side)."""
+    from . import cutoff, guests, holdouts, names, taxonomy
     from .evaluate import clean
     from .permissions import EXCLUDED_FROM_USE_SQL
     from .permissions import SCHEMA as PERMISSIONS_SCHEMA
@@ -516,6 +522,13 @@ def collect(conn: sqlite3.Connection, *, review_records: dict | None = None,
     # green feed: 1/0, or null in a manifest without the column (not known, never "no").
     truth_sel = ", ".join(f"r.{c}" if c in rcols else "null"
                           for c in ("vision_assisted", "held_by_vision"))
+    late: dict[str, str] = {}
+    if before_cutoff:
+        for oid, *dates in conn.execute(
+                f"select observation_id, {cutoff.date_columns(conn)} from records"):
+            where = cutoff.side(*dates)
+            if where != cutoff.BEFORE:
+                late[oid] = "after_cutoff" if where == cutoff.AFTER else "cutoff_unsure"
     held = holdouts.held_out_ids(conn)
     bench: dict[str, tuple[str, str]] = {}
     if "heldout_records" in tables:
@@ -557,6 +570,8 @@ def collect(conn: sqlite3.Connection, *, review_records: dict | None = None,
                 else "source_unknown"
         elif key in held:
             reason = "held_out"
+        elif key in late:
+            reason = late[key]                  # the v2 test's finds: never trained on
         elif north_america_only and not na:
             reason = "not_north_america"        # never fetched: fetch-inat/fetch-mo read NA only
         elif status is None:
@@ -964,6 +979,9 @@ def build(*, name: str, manifest_path: Path | None = None, root: Path | None = N
     the cross-post twin of a base record (errata.match_twins: the same find posted to both
     MO and iNat) is left out as `crosspost_twin`; `twin_exclude_photos` lists base photos
     that never pair (the base's micrograph list).
+
+    Every release but a test release leaves out the records first validated at or after the v2
+    test's cut-off, drafts too (cutoff.S2; no setting or option turns it off).
     """
     root = Path(root or ROOT)
     check_id(name)
@@ -1009,10 +1027,19 @@ def build(*, name: str, manifest_path: Path | None = None, root: Path | None = N
                 if not only:
                     raise ReleaseError("a test release needs --ids with its records")
             built = collect(conn, review_records=rrev, review_photos=prev,
-                            north_america_only=north_america_only, only_keys=only)
+                            north_america_only=north_america_only, only_keys=only,
+                            before_cutoff=not test_for)
         finally:
             conn.close()
         extra = {"freeze_approved": freeze_approved, "loo_exclusions": loo}
+        if not test_for:
+            from . import cutoff
+            why = Counter(r["reason"] for r in built.records)
+            extra["train_cutoff"] = {"first_validated_before": cutoff.S2,
+                                     "after_cutoff": why["after_cutoff"],
+                                     "cutoff_unsure": why["cutoff_unsure"]}
+            log(f"cut-off {cutoff.S2}: {why['after_cutoff']:,} records first validated "
+                f"after it and {why['cutoff_unsure']:,} it can't place are left out")
         if base is not None:
             missing = only - {r["record_key"] for r in built.records}
             if missing:

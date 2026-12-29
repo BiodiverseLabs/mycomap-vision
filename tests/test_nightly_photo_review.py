@@ -72,10 +72,11 @@ class Fork(Const):
 
 def gate(layer, seal=SEAL):
     """The box's seal gate on the layer's manifest (its own connection, as the server's)."""
-    if seal is None:
-        return fb.SealGate(lambda k: None, frozenset(), None)
-    return fb.SealGate.from_manifest(sqlite3.connect(layer.manifest, check_same_thread=False),
-                                     seal=seal)
+    made = fb.SealGate.from_manifest(sqlite3.connect(layer.manifest, check_same_thread=False),
+                                     seal=seal or SEAL)
+    if seal is None:                                # lifted: only the v2 test's cut-off is left
+        made.seal = None
+    return made
 
 
 def make_store(tmp_path, layer, seal=SEAL):

@@ -545,6 +545,12 @@ def check_release_photos(conn, rel, store_location: str, size: str) -> int:
         raise ValueError(f"{len(gone):,} records of release {rel.id} are not in this manifest "
                          f"(e.g. {sorted(gone)[:5]}): it changed after the cut. Launch with "
                          "--manifest <the manifest the release was cut from>")
+    # The builder leaves the v2 test's finds out; a release built by older code may not have.
+    from . import cutoff
+    if late := cutoff.not_before(conn, keys):
+        raise ValueError(f"{late:,} records of release {rel.id} were not first validated before "
+                         f"{cutoff.S2}, the v2 test's cut-off: never trained on. Build the "
+                         "release again with this code")
     rel.check_photos_match(conn)
     want = set(rel.photo_ids())
     have = {r[0] for r in conn.execute("select photo_id from photo_copies where store = ? and "
