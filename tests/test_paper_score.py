@@ -495,6 +495,7 @@ def test_a_sealed_test_release_is_refused_before_anything_is_read(world, tmp_pat
                                                                   research):
     repo, _ = research
     world["test"].manifest["draft"] = False                 # as the real v1-test will be
+    monkeypatch.setattr(world["test"], "id", "v1-test")
     cfg = config(tmp_path, ["7", "8"])
     called = []
     monkeypatch.setattr(paper_score, "build_finds", lambda *a, **k: called.append(1))
@@ -2841,3 +2842,15 @@ def test_a_bad_truth_taxa_block_or_file_is_refused(tmp_path, change, refused):
     change(cfg["test_scope"]["exclude_truth_taxa"], rewrite)
     with pytest.raises(ValueError, match=refused):
         paper_score.check_config(cfg)
+
+
+def test_a_sealed_run_takes_the_plan_of_the_test_it_scores(world, tmp_path, monkeypatch, research):
+    """The run passes the scored release's own plan to the guard, and refuses one with none."""
+    repo, _ = research
+    world["test"].manifest["draft"] = False
+    git(repo, "tag", paper_score.TAG)                       # v1's tag is there: not enough
+    cfg = config(tmp_path, ["7", "8"])
+    for rid, why in (("v2-test", "no tag paper-analysis-freeze-v2"), ("v9-test", "no analysis plan")):
+        monkeypatch.setattr(world["test"], "id", rid)
+        with pytest.raises(paper_score.FrozenError, match=why):
+            run(world, tmp_path, world["test"], cfg, research_dir=repo)

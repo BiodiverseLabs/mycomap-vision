@@ -142,9 +142,9 @@ def run(rel, name: str, record_keys: list[str], client, read_photo: Callable[[st
         model: dict | None = None) -> dict:
     """Score `record_keys` of `rel`; writes one JSON line per find to finds.jsonl. Resumable:
     every photo's answer is cached by the client. `read_photo(photo_key)` -> original bytes."""
-    if rel.manifest.get("test_for") and not (sealed_ok or E.freeze_tagged()):
-        raise RuntimeError(f"{rel.id} is a sealed test release: iNat CV waits for the tag "
-                           f"{E.FREEZE_TAG} in the research repo")
+    if rel.manifest.get("test_for") and not (sealed_ok or E.freeze_tagged(rel)):
+        raise RuntimeError(f"{rel.id} is a sealed test release: iNat CV waits for its "
+                           "plan's freeze tag in the research repo (paper_plans)")
     places = rel.public_places()
     recs = {r["record_key"]: dict(r) for r in rel.db.execute(
         "select * from records where included = 1")}
