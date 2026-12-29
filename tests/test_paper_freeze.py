@@ -72,6 +72,7 @@ def sealed_world(world, tmp_path, monkeypatch, freeze):
     """The test release made sealed, a research repo tagged with `config(..., freeze=)`,
     and the running code = the frozen commit; returns (cfg, body, repo)."""
     world["test"].manifest["draft"] = False
+    monkeypatch.setattr(world["test"], "id", "v1-test")       # a sealed release has its plan's id
     cfg = config(tmp_path, ["7", "8"], code_commit="abcdef1234567",
                  **({"freeze": freeze} if freeze is not None else {}))
     body = json.dumps(cfg).encode()

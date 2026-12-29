@@ -2,6 +2,10 @@
 
     mv paper-score --release v1 --test v1-test --config <research>/paper/analysis-v1.json
 
+(Shown for v1-test. Each sealed test has its own tag and config: paper_plans.py finds them from
+the test release's id, so v2-test opens only under `paper-analysis-freeze-v2` with
+`paper/analysis-v2.json`.)
+
 The analysis plan (the config: comparators, methods, hypotheses, slices, bootstrap) is
 fixed before the sealed test is opened. On the sealed test this command is the only thing
 that predicts, embeds or scores, and it refuses to run unless:
@@ -60,11 +64,12 @@ import numpy as np
 
 from . import config as cfgmod
 from . import paper_outcomes as po
+from . import paper_plans as plans
 from . import paper_stats as ps
 from . import paper_tables as pt
 
-TAG = "paper-analysis-freeze-v1"
-CONFIG_IN_REPO = "paper/analysis-v1.json"
+TAG = plans.V1.tag                 # v1-test's; another test's plan is passed as `plan`
+CONFIG_IN_REPO = plans.V1.config
 CONFIG_FORMAT = 1
 KINDS = ("vision", "published", "inat", "expert")
 EXPERT_TIERS = {"1", "2"}      # E31: >= 10,000 and 1,000-9,999 iNat IDs; "1+2" pools them
@@ -779,8 +784,11 @@ def check_amends(doc: dict) -> None:
     a = doc.get("amends")
     if a is None:
         return
-    if not isinstance(a, dict) or not str(a.get("tag") or "").startswith(TAG):
-        raise ValueError(f"amends: names its parent tag ({TAG} or {TAG}-a<n>)")
+    known = [p.tag for p in plans.PLANS.values()]
+    if not isinstance(a, dict) or not any(
+            re.fullmatch(re.escape(t) + r"(-a[1-9][0-9]*)?", str(a.get("tag") or ""))
+            for t in known):
+        raise ValueError(f"amends: names its parent tag ({' or '.join(known)}, or its -a<n>)")
     if not str(a.get("reason") or "").strip():
         raise ValueError("amends: gives the reason")
     for k in ("paths", "code_files"):
@@ -788,29 +796,31 @@ def check_amends(doc: dict) -> None:
             raise ValueError(f"amends: {k} is a list of strings")
 
 
-def freeze_chain(research_dir: Path) -> list[str]:
-    """The freeze tags present, in order: TAG, then TAG-a1, TAG-a2, ... An amendment tag past
+def freeze_chain(research_dir: Path, plan: plans.Plan = plans.V1) -> list[str]:
+    """The plan's freeze tags present, in order: its tag, then -a1, -a2, ... An amendment tag past
     a gap (an -a2 with no -a1) is refused, not skipped."""
     def has(tag):
         return not _git(research_dir, "rev-parse", "--verify", "--quiet",
                         f"refs/tags/{tag}").returncode
-    if not has(TAG):
+    first = plan.tag
+    if not has(first):
         return []
-    chain, n = [TAG], 1
-    while has(f"{TAG}-a{n}"):
-        chain.append(f"{TAG}-a{n}")
+    chain, n = [first], 1
+    while has(f"{first}-a{n}"):
+        chain.append(f"{first}-a{n}")
         n += 1
-    listed = _git(research_dir, "tag", "--list", f"{TAG}-a*").stdout.decode().split()
+    listed = _git(research_dir, "tag", "--list", f"{first}-a*").stdout.decode().split()
     stray = sorted(set(listed) - set(chain))
     if stray:
         raise FrozenError(f"amendment tags out of sequence: {stray} (the chain is {chain})")
     return chain
 
 
-def tagged_config(research_dir: Path, tag: str) -> tuple[bytes, dict]:
-    got = _git(research_dir, "show", f"{tag}:{CONFIG_IN_REPO}")
+def tagged_config(research_dir: Path, tag: str,
+                  plan: plans.Plan = plans.V1) -> tuple[bytes, dict]:
+    got = _git(research_dir, "show", f"{tag}:{plan.config}")
     if got.returncode:
-        raise FrozenError(f"tag {tag} has no {CONFIG_IN_REPO}")
+        raise FrozenError(f"tag {tag} has no {plan.config}")
     return got.stdout, json.loads(got.stdout)
 
 
@@ -902,12 +912,13 @@ def code_changes(parent_commit: str, child_commit: str) -> list[str]:
     return sorted(x for x in got.stdout.splitlines() if x.strip())
 
 
-def check_chain(research_dir: Path, chain: list[str]) -> list[dict]:
+def check_chain(research_dir: Path, chain: list[str],
+                plan: plans.Plan = plans.V1) -> list[dict]:
     """Every link of the chain checked; returns what the report records per tag."""
     recs = []
     prev_doc = None
     for i, tag in enumerate(chain):
-        body, doc = tagged_config(research_dir, tag)
+        body, doc = tagged_config(research_dir, tag, plan)
         rec = {"tag": tag, "config_sha256": sha256_bytes(body),
                "code_commit": doc.get("code_commit")}
         if i:
@@ -950,21 +961,23 @@ def same_commit(a: str, b: str) -> bool:
 
 
 def guard(sealed: bool, config_bytes: bytes, config: dict, research_dir: Path,
-          code_commit: str, allow_code: str | None = None) -> dict:
+          code_commit: str, allow_code: str | None = None,
+          plan: plans.Plan = plans.V1) -> dict:
     """Whether this run may touch the scored records, and how it is labelled. A sealed test
     needs the freeze tag, the tagged config byte for byte, and the frozen code commit (or
     `allow_code` = the commit running: post hoc). With amendment tags the newest one is the
-    frozen config, once every link of the chain is checked (check_chain)."""
+    frozen config, once every link of the chain is checked (check_chain). `plan`: the scored
+    test's own (paper_plans.plan_for)."""
     if not sealed:
         if allow_code:
             raise ValueError("--allow-code is only for the sealed test")
         return {"sealed": False, "post_hoc": False}
-    chain = freeze_chain(research_dir)
+    chain = freeze_chain(research_dir, plan)
     if not chain:
-        raise FrozenError(f"the sealed test stays closed: no tag {TAG} in {research_dir}")
-    chain_recs = check_chain(research_dir, chain)
+        raise FrozenError(f"the sealed test stays closed: no tag {plan.tag} in {research_dir}")
+    chain_recs = check_chain(research_dir, chain, plan)
     tag = chain[-1]
-    tagged_bytes, tagged_doc = tagged_config(research_dir, tag)
+    tagged_bytes, tagged_doc = tagged_config(research_dir, tag, plan)
 
     # The tagged post_freeze fields are placeholders: filling one never changes a value the
     # tag decided.
@@ -981,7 +994,7 @@ def guard(sealed: bool, config_bytes: bytes, config: dict, research_dir: Path,
         if crlf:
             raise FrozenError(f"the config given is not the one tagged {tag} (line endings "
                               f"differ: give the tagged bytes, as git show "
-                              f"{tag}:{CONFIG_IN_REPO} prints them)")
+                              f"{tag}:{plan.config} prints them)")
         diff = post_freeze_differences(tagged_doc, config)
         if diff:
             raise FrozenError(f"the config given is not the one tagged {tag} outside its "
@@ -2119,8 +2132,12 @@ def run(conn, base, test, config: dict, config_bytes: bytes, out: Path,
     # The code that runs is the code checked out now: read once, here, so a commit made
     # while the run is going never relabels its report.
     code_commit = cfgmod.code_version()
+    try:
+        plan = plans.plan_for(scored_rel.id) if sealed else plans.V1
+    except plans.NoPlan as e:
+        raise FrozenError(str(e)) from None
     g = guard(sealed, config_bytes, config, research_dir or cfgmod.RESEARCH_DIR,
-              code_commit, allow_code)
+              code_commit, allow_code, plan)
     if g.get("post_freeze"):
         post_freeze_files(config, g["post_freeze"], resolve)
     apply_errata(base, config.get("errata"))

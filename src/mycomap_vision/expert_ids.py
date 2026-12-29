@@ -1016,7 +1016,6 @@ def name_index(taxa: dict[int, dict]) -> dict[tuple[str, str], int]:
 
 # --- the run (E31a on a sealed test release, E31b on a seeded sample of v1) ------------
 
-FREEZE_TAG = "paper-analysis-freeze-v1"
 OPEN_TAXA = "occurrence/inat-open-data-2026-09-27/taxa.csv.gz"
 
 
@@ -1049,11 +1048,11 @@ def read_ids(path: Path) -> list[str]:
     return [s.strip() for s in path.read_text(encoding="utf-8").splitlines() if s.strip()]
 
 
-def freeze_tagged(research_dir: Path | None = None) -> bool:
-    import subprocess
-    r = subprocess.run(["git", "-C", str(research_dir or config.RESEARCH_DIR), "tag", "-l",
-                        FREEZE_TAG], capture_output=True, text=True, check=False)
-    return r.returncode == 0 and r.stdout.strip() == FREEZE_TAG
+def freeze_tagged(rel, research_dir: Path | None = None) -> bool:
+    """Whether the test release's own plan is frozen (paper_plans): another test's tag never
+    opens it. A draft goes by the plan of the test it rehearses."""
+    from . import paper_plans
+    return paper_plans.tagged(paper_plans.plan_of(rel), research_dir or config.RESEARCH_DIR)
 
 
 def read_ours(path: Path | None) -> dict[str, list[tuple[str, str]]]:
@@ -1163,9 +1162,9 @@ def score(rel, name: str, client: HistoryClient, ours_csv: Path | None,
     On a test release this refuses until the analysis freeze tag exists. Verdicts come
     from the shared answer key (name_equiv, frozen taxonomy) unless answer_key=False; an
     erratum's records are listed but not scored (status erratum_<reason>)."""
-    if rel.manifest.get("test_for") and not (sealed_ok or freeze_tagged()):
-        raise RuntimeError(f"{rel.id} is a sealed test release: scoring waits for the tag "
-                           f"{FREEZE_TAG} in the research repo")
+    if rel.manifest.get("test_for") and not (sealed_ok or freeze_tagged(rel)):
+        raise RuntimeError(f"{rel.id} is a sealed test release: scoring waits for its "
+                           "plan's freeze tag in the research repo (paper_plans)")
     d = work_dir(name)
     snap = read_snapshot(d / "snapshot.jsonl.gz")
     records = {r["source_id"]: r for r in inat_records(rel)}
