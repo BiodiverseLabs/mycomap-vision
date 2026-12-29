@@ -252,6 +252,7 @@ def test_the_right_sha256_or_no_hold_list_at_all_holds_nothing_else(tmp_path, co
     monkeypatch.setenv("MV_PROSPECTIVE_SEAL", "off")
     for name in HOLD_SETTINGS:
         monkeypatch.delenv(name, raising=False)
+    add_records(conn, {"11": "2026-09-01"})
     assert not fb.SealGate.from_manifest(conn).hold_all          # no list: nothing held
     f, sha = hold_list(tmp_path, ["4242"])
     gate = fb.SealGate.from_manifest(conn, hold_keys_path=f, hold_sha256=sha.upper())
