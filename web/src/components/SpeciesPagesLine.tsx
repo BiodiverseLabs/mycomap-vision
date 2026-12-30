@@ -5,9 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { elsewhereApi } from "@/lib/api";
 import { speciesPageLinks } from "@/lib/speciesPages";
 
-export function SpeciesPagesLine({ runId, n }: { runId?: string; n: { rank: string; name: string } }) {
-  const q = useQuery({ queryKey: ["run-elsewhere", runId], queryFn: () => elsewhereApi.read(runId!),
-                       enabled: !!runId && n.rank === "species", staleTime: 60 * 60_000, retry: false });
+export function SpeciesPagesLine({ runId, n }: { runId: string; n: { rank: string; name: string } }) {
+  const q = useQuery({ queryKey: ["run-elsewhere", runId], queryFn: () => elsewhereApi.read(runId),
+                       enabled: n.rank === "species", staleTime: 60 * 60_000, retry: false });
   return <SpeciesPagesView links={speciesPageLinks(q.data, n)} />;
 }
 

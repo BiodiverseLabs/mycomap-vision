@@ -1485,7 +1485,7 @@ function AnswerHero({ a, r, photos, linksOf }: {
             {a.lookAlike && " · no chance is stated for these photos"}
           </p>
           <Facts n={h} extra={photoOnlyNote(r, h)} />
-          <SpeciesPagesLine runId={linksOf} n={h} />
+          {linksOf && <SpeciesPagesLine runId={linksOf} n={h} />}
           <EcologyNotes photos={ecologyPhotos(r)} />
         </>
       ) : (
@@ -1510,7 +1510,7 @@ function AnswerHero({ a, r, photos, linksOf }: {
                   )}
                 </div>
                 <Facts n={n} size="xs" />
-                <SpeciesPagesLine runId={linksOf} n={n} />
+                {linksOf && <SpeciesPagesLine runId={linksOf} n={n} />}
               </li>
             ))}
           </ul>
