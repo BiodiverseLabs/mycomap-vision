@@ -23,6 +23,7 @@ import warnings
 
 from PIL import Image, ImageOps
 
+from . import guards
 from .exif import place_and_date
 from .guards import JPEG_FAMILY, check_image_size, photo_formats
 
@@ -80,7 +81,7 @@ def decode_upload(body: bytes, side: int) -> tuple[Image.Image, tuple]:
     found = place_and_date(img)              # first: shrinking drops the EXIF
     if img.format in JPEG_FAMILY:
         draft = side * DRAFT_MARGIN
-        img.draft("RGB", (draft, draft))
+        guards.draft(img, "RGB", (draft, draft))
     ImageOps.exif_transpose(img, in_place=True)
     if img.mode != "RGB":
         img = img.convert("RGB")

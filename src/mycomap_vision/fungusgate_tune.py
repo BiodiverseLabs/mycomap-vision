@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, fungusgate
+from . import config, fungusgate, guards
 
 GRID = tuple(round(0.05 * i, 2) for i in range(1, 20))
 MAX_UNSURE_SHARE = 0.005
@@ -148,7 +148,7 @@ def embed_list(backbone_name: str, list_path: Path, out: Path, batch: int = 32, 
             try:
                 im = Image.open(p)
                 if im.format == "JPEG":
-                    im.draft("RGB", (448, 448))     # libjpeg scales while decoding, >= 448 px
+                    guards.draft(im, "RGB", (448, 448))     # libjpeg scales while decoding, >= 448 px
                 ims.append(bb.prepare(im.convert("RGB")))
                 chunk.append(k)
             except Exception as e:                  # an unreadable photo is skipped, said

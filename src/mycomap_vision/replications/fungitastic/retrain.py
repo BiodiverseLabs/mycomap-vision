@@ -78,7 +78,7 @@ import numpy as np
 KIND = "classifier"           # meta["kind"] of a model made here; its spec is classifier:<name>
 LOG_FLOOR = math.log(1e-12)    # a species the classifier has no class for
 
-from ... import sources  # noqa: E402  (record sources: MIGRATION, INAT, PHOTO_SOURCES)
+from ... import guards, sources  # noqa: E402  (record sources: MIGRATION, INAT, PHOTO_SOURCES)
 # The recipe's presets and hyperparameters live in presets.py; read here as retrain.X too.
 from .presets import (EXCLUDE_MODES, MEAN, PRESETS, STD, EpochRule, PicekConfig,  # noqa: E402,F401
                       Preset)
@@ -799,7 +799,7 @@ def cache_photos(store, items, dest: Path, px: int, threads: int = 8, log=print)
         try:
             img = Image.open(io.BytesIO(store.get(rel)))
             if img.format == "JPEG":
-                img.draft("RGB", (px, px))
+                guards.draft(img, "RGB", (px, px))
             img = resize_short_side(ImageOps.exif_transpose(img).convert("RGB"), px)
             out.parent.mkdir(parents=True, exist_ok=True)
             tmp = out.with_suffix(out.suffix + ".part")
@@ -926,7 +926,7 @@ class Photos:
         try:
             img = Image.open(io.BytesIO(self._store.get(self.items[i][1])))
             if self.draft and img.format == "JPEG":
-                img.draft("RGB", (self.draft, self.draft))
+                guards.draft(img, "RGB", (self.draft, self.draft))
             img = ImageOps.exif_transpose(img).convert("RGB")
             return self.transform(img), int(self.items[i][2]), i
         except Exception:
