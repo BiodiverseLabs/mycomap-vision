@@ -9,6 +9,8 @@ dependencies = [
   "requests>=2.32",
 ]
 
+# After changing these, regenerate requirements/*.txt. A change to this file also makes GitHub
+# read those lockfiles again for its security alerts (.github/dependabot.yml).
 [project.optional-dependencies]
 dev = ["pytest>=8", "boto3>=1.34", "pillow", "numpy", "httpx"]
 serve = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart", "cryptography>=43",
