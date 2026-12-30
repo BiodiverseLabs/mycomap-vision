@@ -382,6 +382,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                early_store: "early_answers.Store | None" = None,
                inat_suggestions: "inat_suggest.Suggestions | None | bool" = True,
                find_context: "find_context.FindContext | None | bool" = True,
+               species_links: "species_links.SpeciesLinks | None | bool" = True,
                where_looked: "Callable | None | bool" = True,
                excluded_looked: "Callable | None | bool" = True,
                excluded_unsealed: bool | None = None,
@@ -445,6 +446,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     `find_context`: the context panel's record numbers and the collection
     recommendation, asked of mycomap.org (find_context.py). True turns it on
     when MV_FIND_CONTEXT is set (off by default); None or False: off; tests pass one.
+
+    `species_links`: the pages a run's species have in Atlas, DataMine and Library, asked of
+    mycomap.org by name alone (species_links.py). True turns them on when MV_ORG_BASE_URL is
+    set (MV_SPECIES_LINKS=0: off); None or False: off; tests pass one.
 
     `identify_log`: the append-only log of every answer given or served (identifylog.py),
     for the paper's truth-independence check. None opens state/identify-log.sqlite on the
@@ -849,6 +854,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         from . import find_context as find_context_mod
         find_context = find_context_mod.FindContext.from_settings(note=note)
     find_context = find_context or None
+    if species_links is True:
+        from . import species_links as species_links_mod
+        species_links = species_links_mod.SpeciesLinks.from_settings(note=note)
+    species_links = species_links or None
     # Every answer given or served, one row each, insert-only (identifylog.py; Steve,
     # 2026-10-20), beside the observation answers. Written off the request path.
     if identify_log is None:
@@ -2681,6 +2690,17 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         if got is None or (not got["records"] and got["importance"] is None):
             return Response(status_code=204, headers=NOT_INDEXED)
         return JSONResponse(got, headers=NOT_INDEXED)
+
+    @app.get("/api/runs/{rid}/elsewhere")
+    def read_elsewhere(request: Request, rid: str):
+        """The pages that the species a run answered with have in Atlas, DataMine and
+        Library, to anyone with its link: {"names": {species: {site: address}}}, without the
+        names that have none. 404 while the links are off."""
+        read_limit(request)
+        if species_links is None:
+            raise HTTPException(404, "not here", headers=NOT_INDEXED)
+        return JSONResponse({"names": species_links.for_run(stored_run(rid))},
+                            headers=NOT_INDEXED)
 
     @app.get("/api/runs/{rid}/looked")
     def read_looked(request: Request, rid: str):
