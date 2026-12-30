@@ -6,6 +6,7 @@ import type { PublishedBenchmark } from "./compareView";
 import type { Experiment, ExperimentSummary } from "./experiments";
 import type { InatView } from "./inatSuggestions";
 import type { EarlyPhotos } from "./earlyPhotos";
+import type { SpeciesPages } from "./speciesPages";
 import { modelName, modelTooltip, sendWaitingInLine } from "./publicView";
 import { rememberSignedIn } from "./visitor";
 
@@ -1492,6 +1493,19 @@ export const contextApi = {
       return res.status === 200 ? ((await res.json()) as FindContextView) : null;
     } catch {
       return null;
+    }
+  },
+};
+
+/** Where else on MycoMap the species a run answered with have a page (species_links.py): by
+ *  species name. {} when off, unknown or anything else: the links are extra. */
+export const elsewhereApi = {
+  async read(id: string): Promise<Record<string, SpeciesPages>> {
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(id)}/elsewhere`, { credentials: "same-origin" });
+      return res.status === 200 ? (((await res.json()) as { names?: Record<string, SpeciesPages> }).names ?? {}) : {};
+    } catch {
+      return {};
     }
   },
 };

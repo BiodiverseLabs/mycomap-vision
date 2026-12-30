@@ -55,6 +55,7 @@ import { canStartOver, startOver } from "@/lib/startOver";
 import { InatSuggestions, LifeAnswer, VisionHeadline } from "@/components/InatSuggestions";
 import { WhereLooked } from "@/components/WhereLooked";
 import { ContextPanel } from "@/components/ContextPanel";
+import { SpeciesPagesLine } from "@/components/SpeciesPagesLine";
 import { FOLD_ROW, PhoneFold, usePhone } from "@/components/PhoneFold";
 import { EarlyPhotos, lighterCopy } from "@/lib/earlyPhotos";
 import { inatForPage, newInatRef } from "@/lib/inatSuggestions";
@@ -1297,7 +1298,8 @@ export function ResultCard({ r, urls, photos, onInclude, runId, observation, und
         {/* The gate's notice goes first, above everything else in the card. */}
         {banner && <div className="px-4 pt-4 sm:px-6"><GateNotice banner={banner} /></div>}
         {life && <div className={banner ? "mt-4" : ""}><OtherLifeBox life={life} /></div>}
-        {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos} />}
+        {answer && <AnswerHero a={answer} r={{ ...r, hints }} photos={photos}
+                               linksOf={!gate.notFungus && findContextShown(r) ? runId : undefined} />}
         <LifeAnswer.Provider value={otherLifeForInat(r)}>
           <VisionHeadline.Provider value={answer?.headline ?? null}>{underAnswer}</VisionHeadline.Provider>
         </LifeAnswer.Provider>
@@ -1440,7 +1442,11 @@ function Facts({ n, extra, size = "sm" }: { n: Named; extra?: string | null; siz
 
 /** The top of each result, and the first thing the eye should land on: the finest settled
  *  rank's name, its chance, the ranks above it, what we know about it, and what is still in play. */
-function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: number }) {
+function AnswerHero({ a, r, photos, linksOf }: {
+  a: Answer; r: IdentifyResult; photos: number;
+  /** The run whose species get their small links to MycoMap's other sites; none: no links. */
+  linksOf?: string;
+}) {
   const italic = (rank: Rank) => (rank !== "family" ? "sci" : "");
   const h = a.headline;
   const shared = useContext(OthersRun);
@@ -1479,6 +1485,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
             {a.lookAlike && " · no chance is stated for these photos"}
           </p>
           <Facts n={h} extra={photoOnlyNote(r, h)} />
+          <SpeciesPagesLine runId={linksOf} n={h} />
           <EcologyNotes photos={ecologyPhotos(r)} />
         </>
       ) : (
@@ -1503,6 +1510,7 @@ function AnswerHero({ a, r, photos }: { a: Answer; r: IdentifyResult; photos: nu
                   )}
                 </div>
                 <Facts n={n} size="xs" />
+                <SpeciesPagesLine runId={linksOf} n={n} />
               </li>
             ))}
           </ul>

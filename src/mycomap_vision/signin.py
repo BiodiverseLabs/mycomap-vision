@@ -150,7 +150,7 @@ def public_page(method: str, path: str) -> bool:
 # Nothing else about runs is open: deleting one or asking for its maps needs sign-in, and no
 # route lists them.
 _RUN_PATH = re.compile(r"^/(?:r/[A-Za-z0-9_-]{16}|api/runs/[A-Za-z0-9_-]{16}"
-                       r"(?:/photos/\d{1,2}\.jpg|/card\.jpg|/looked)?)$")
+                       r"(?:/photos/\d{1,2}\.jpg|/card\.jpg|/looked|/elsewhere)?)$")
 
 
 def run_path(path: str) -> bool:
