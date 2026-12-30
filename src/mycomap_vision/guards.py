@@ -12,7 +12,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
-from PIL import Image
+import PIL
+from PIL import Image, UnidentifiedImageError
 
 from . import config, models
 
@@ -65,6 +66,52 @@ def parse_rate(spec: str | None, default: tuple[int, float] = (30, 600.0)) -> tu
         return default
     n, _, window = spec.partition("/")
     return int(n), float(window or 60)
+
+
+# The JPEG kinds phones and photo sites write: baseline, extended, progressive.
+USUAL_SOF = frozenset((0xC0, 0xC1, 0xC2))
+OTHER_SOF = frozenset(range(0xC0, 0xD0)) - USUAL_SOF - {0xC4, 0xC8, 0xCC}   # DHT, JPG, DAC
+NO_LENGTH = frozenset((0x01, 0xD8, *range(0xD0, 0xD8)))                     # TEM, SOI, RSTn
+
+
+def unusual_jpeg(fp) -> bool:
+    """Whether a JPEG's headers (up to its first scan) name any other kind, such as lossless.
+    Reads markers as libjpeg does (stray bytes and fill bytes skipped); `fp` is left where
+    it was."""
+    at = fp.tell()
+    try:
+        fp.seek(0)
+        while byte := fp.read(1):
+            if byte != b"\xff":
+                continue
+            while byte == b"\xff":
+                byte = fp.read(1)
+            if not byte:
+                return False
+            marker = byte[0]
+            if marker in OTHER_SOF:
+                return True
+            if marker in (0xD9, 0xDA):                   # end of image, start of scan
+                return False
+            if marker == 0 or marker in NO_LENGTH:
+                continue
+            length = int.from_bytes(fp.read(2), "big")
+            if length < 2:
+                return False                             # broken: libjpeg refuses it too
+            fp.seek(length - 2, 1)
+        return False
+    finally:
+        fp.seek(at)
+
+
+def draft(img: Image.Image, mode: str, size: tuple[int, int],
+          pillow: str | None = None) -> None:
+    """`img.draft(mode, size)` (a JPEG decoded at a reduced scale). Before Pillow 13 that is
+    only safe for the usual JPEG kinds: any other is refused as an unreadable image, unread.
+    Pillow 13 checks for itself, so nothing changes there."""
+    if int((pillow or PIL.__version__).split(".")[0]) < 13 and unusual_jpeg(img.fp):
+        raise UnidentifiedImageError("not a kind of JPEG we read")
+    img.draft(mode, size)
 
 
 class RateLimiter:

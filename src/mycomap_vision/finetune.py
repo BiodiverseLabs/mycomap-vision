@@ -326,6 +326,7 @@ class PhotoDataset:
     def __getitem__(self, i):
         from PIL import Image, ImageOps
 
+        from . import guards
         from .storage import open_store
         if self._store is None:
             self._store = open_store(self.location, Path(self.location))
@@ -334,7 +335,7 @@ class PhotoDataset:
             img = Image.open(io.BytesIO(self._store.get(item[1])))
             # A specimen crop is decoded whole: a draft would shrink its box's pixels too.
             if self.draft and img.format == "JPEG" and len(item) < 3:
-                img.draft("RGB", (self.draft, self.draft))     # decode big JPEGs smaller, fast
+                guards.draft(img, "RGB", (self.draft, self.draft))     # decode big JPEGs smaller, fast
             img = ImageOps.exif_transpose(img).convert("RGB")
             if len(item) > 2:                    # (crop vector id, path, box): as embed.py does
                 from .embed import apply_box
