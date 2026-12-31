@@ -186,6 +186,15 @@ def open_clip_weights_file(model_name: str):
         return None
 
 
+def _in_ram(t):
+    """A tensor read from a memory-mapped file, ready to go to the GPU: copied into ordinary
+    memory first when there is one. Where CPU and GPU share memory (NVIDIA Spark), the GPU
+    copy straight from the mapped file runs at a few MB a second. On a CPU it is `t` itself,
+    still backed by the file."""
+    import torch
+    return t.clone() if torch.cuda.is_available() else t
+
+
 def load_open_clip_image_tower(model_name: str, pretrained: str | None):
     """(image tower, preprocess) of an open_clip model. Only the image tower is ever
     used (encode_image is the tower's output), so the text tower is never kept.
@@ -204,7 +213,7 @@ def load_open_clip_image_tower(model_name: str, pretrained: str | None):
             tower = model.visual
             del model
             with safe_open(path, "pt") as f:
-                weights = {k[len("visual."):]: f.get_tensor(k)
+                weights = {k[len("visual."):]: _in_ram(f.get_tensor(k))
                            for k in f.keys() if k.startswith("visual.")}
             tower.load_state_dict(weights, strict=True, assign=True)
             del weights
@@ -346,9 +355,12 @@ class BaseTail:
             with safe_open(str(weights_file), "pt") as f:
                 keys = set(f.keys())
                 if all(prefix + n in keys for n in names):
-                    self.params = {n: f.get_tensor(prefix + n) for n in names}
-                    self.file_backed = True
-        if not self.file_backed:
+                    device = own[names[0]].device
+                    # On a GPU they are moved there once, not on every call.
+                    self.params = {n: _in_ram(t).to(device) if device.type != "cpu" else t
+                                   for n, t in ((n, f.get_tensor(prefix + n)) for n in names)}
+                    self.file_backed = device.type == "cpu"
+        if not hasattr(self, "params"):
             self.params = {n: own[n].detach().clone() for n in names}
         for n in names:
             if self.params[n].shape != own[n].shape:

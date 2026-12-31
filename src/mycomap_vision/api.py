@@ -35,7 +35,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, Redirec
                                Response)
 from PIL import Image
 
-from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, identifylog, inat, inat_suggest, life, life_api, site_life, linkcards, manifest, phototypes,
+from . import (answercache, apidocs, e17review, early_answers, embedcounts, apiv1, byobservation, config, confusions, evaluate, fastsearch, feedback, fungusgate, geocode, heldphotos, homegpu, homegpu_api, identifylog, inat, inat_suggest, life, life_api, site_life, linkcards, manifest, phototypes,
                feedback_org as feedback_org_rules, modelcard, models, name_changes, names, nightly,
                nightly_review,
                excluded_looked as xl, looked, modified_photos as mp, name_context, onnxtower, pair_places, permissions, dhash, runs as run_links, twins, uploadmeter,
@@ -389,7 +389,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                e17: "e17review.Settings | None | bool" = True,
                tree_identifier: "trees.TreeIdentifier | None | bool" = True,
                life_identifier: "life.LifeIdentifier | None | bool" = True,
-               color_parts: "color_parts_api.Settings | None | bool" = True) -> FastAPI:
+               color_parts: "color_parts_api.Settings | None | bool" = True,
+               gpu_worker: "homegpu.Hub | None | bool" = True) -> FastAPI:
     """`background` starts, when their settings are present, the photographers'-answers
     sync (MV_ORG_BASE_URL + MV_ORG_VISION_KEY, every MV_PERMISSIONS_SYNC_SECONDS,
     default 300) and the licence refresh (MV_LICENSE_REFRESH_HOURS, off by default).
@@ -787,6 +788,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     db_lock = threading.Lock()
     gpu_lock = threading.Lock()
     backbones: dict[str, object] = {}
+    # Photos read on a trusted computer's GPU when one is connected (homegpu.py). True: as
+    # MV_GPU_WORKER_KEY(_FILE) says, off without it.
+    if gpu_worker is True:
+        gpu_worker = homegpu.Hub.from_settings(note=note)
+    if gpu_worker:
+        homegpu_api.add_routes(app, gpu_worker)
+    app.state.gpu_worker = gpu_worker or None
     # Every identification goes through one queue in front of the model (workqueue.py):
     # interactive calls first, and calls waiting on the same index share one search.
     # Seconds per photo, one row per day (speedlog.py), beside the other state files.
@@ -1211,6 +1219,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     "default_backbone": default_health(),
                     "identify_log": identify_log.state(),
                     "gate_screen": screen_trial.state() if screen_trial else None,
+                    "gpu_worker": gpu_worker.state() if gpu_worker else None,
                     "run_links": run_store.summary() if run_store is not None else None}
         served, ready = served_backbones()
         known = {*limits.allowed_backbones, *ready, *(full["nightly"].get("layer") or {}),
@@ -2796,7 +2805,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     def backbone_model(backbone: str):
         """The model for one backbone, loaded once. Call with gpu_lock held."""
         if backbone not in backbones:
-            backbones[backbone] = backbone_loader(backbone)
+            model = backbone_loader(backbone)
+            # A GPU worker is asked first when there is one (homegpu.py); else as before.
+            backbones[backbone] = gpu_worker.wrap(model) if gpu_worker else model
             models.release_memory()
         return backbones[backbone]
 
@@ -3061,8 +3072,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
         def loaded(backbone: str):
             def get():
-                with gpu_lock:
-                    return backbone_model(backbone)
+                with gpu_lock:                 # kept vectors are the box's own, always
+                    return homegpu.local(backbone_model(backbone))
             return get
         served = {b: loaded(b) for b in ready_backbones()}
         # The nightly photo review (MV_NIGHTLY_PHOTO_REVIEW=1, nightly_review.py): tonight's
