@@ -66,6 +66,8 @@ MAX_POLLS = 4              # each holds one server thread
 ALIVE_SECONDS = 3.0        # a worker heard from this recently is between two polls
 GRACE_SECONDS = 0.25       # ... and is waited for this long
 COOLDOWN = 60.0
+WAIT_SECONDS = 1.5         # how long a trip may take: this, and WAIT_PER_PHOTO for each photo.
+WAIT_PER_PHOTO = 0.5       # Over the internet the slowest normal ones took 0.9 s (1), 2.6 s (5)
 MIN_COSINE = 0.999
 CHECK_EVERY = 20            # one answer in this many, on average, at random
 LOCK_FILE = "gpu-worker-locked-out.json"
@@ -444,7 +446,7 @@ class Hub:
 
     def _wait(self, jobs: list[Job], photos: int) -> str | None:
         """Wait for all of them, or say what went wrong; then none is left waiting."""
-        limit = 3.0 + 0.7 * photos                       # well under the box's own time
+        limit = WAIT_SECONDS + WAIT_PER_PHOTO * photos   # well under the box's own time
         end = time.monotonic() + limit
         problem = None
         for job in jobs:

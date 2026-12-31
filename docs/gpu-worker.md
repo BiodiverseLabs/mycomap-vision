@@ -36,7 +36,7 @@ An identification never waits long for the worker and never fails because of it.
 | What happens | What the server does |
 | --- | --- |
 | no worker connected | computes here at once |
-| no answer in 3 s + 0.7 s a photo, or a wrong-shaped one | computes the whole find here, and leaves the worker alone for 60 s |
+| no answer in 1.5 s + 0.5 s a photo (2 s for one, 4 s for five), or a wrong-shaped one | computes the whole find here, and leaves the worker alone for 60 s |
 | the worker's model file differs (sha256) | gives it no work |
 | its vector differs from the server's own (cosine under 0.999) | uses its own, and locks the worker's key out |
 
