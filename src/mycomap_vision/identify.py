@@ -914,6 +914,13 @@ class Identifier:
             return np.asarray(self.gate_pass(images))
         return base
 
+    def encode_kind(self, backbone_model) -> str:
+        """Which of the model's passes encode() makes first (homegpu.Hub.ahead)."""
+        base = self.base_name()
+        forks = (base is not None and getattr(backbone_model, "base_name", None) == base
+                 and getattr(backbone_model, "encode_with_base", None) is not None)
+        return "encode_with_base" if forks else "encode"
+
     def encode(self, backbone_model, items: list) -> tuple[np.ndarray, np.ndarray | None]:
         """(this model's vectors, the base-model vectors the gate and the photo-type tagger
         read, or None when neither is served). A fine-tuned BioCLIP 2 (or 2.5) gives both

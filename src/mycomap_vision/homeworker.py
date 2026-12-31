@@ -75,6 +75,7 @@ class Worker:
         self.session = uuid.uuid4().hex
         self.stop = threading.Event()
         self.done = 0
+        self.can = [homegpu.FIND, *([homegpu.WEBP] if homegpu.can_webp() else [])]
         self._headers = {"Authorization": f"Bearer {key}", "User-Agent": config.USER_AGENT}
         self._post = post or self._requests_post
         self._local = threading.local()
@@ -91,7 +92,8 @@ class Worker:
 
     def once(self) -> bool:
         """One poll, and its job when there was one. True: a job was done."""
-        ask = json.dumps({"session": self.session, "models": self.engine.weights}).encode()
+        ask = json.dumps({"session": self.session, "models": self.engine.weights,
+                          "can": self.can}).encode()
         status, body = self._post("/api/gpu-worker/next", ask, homegpu.POLL_SECONDS + 20)
         if status == 204:
             return False
@@ -100,21 +102,38 @@ class Worker:
                 status, "the site refused this key, or locked it out after a wrong answer"))
         if status != 200:
             raise ConnectionError(f"HTTP {status}")
-        job, arrays = homegpu.unpack(body)
         t = time.monotonic()
+        job, arrays = homegpu.unpack(body)
         try:
-            answer = homegpu.pack({"session": self.session},
-                                  self.engine.run(job["backbone"], job["kind"], arrays["pixels"]))
+            if "passes" in job:
+                about, out = self._find(job, arrays)
+            else:
+                about = f"{len(arrays['pixels'])} photo(s), {job['backbone']}, {job['kind']}"
+                out = self.engine.run(job["backbone"], job["kind"], arrays["pixels"])
+            answer = homegpu.pack({"session": self.session,
+                                   "ms": round(1000 * (time.monotonic() - t), 1)}, out)
         except Exception as e:  # noqa: BLE001 - the box is told, and does it itself
             self.log(f"job failed: {type(e).__name__}: {e}")
+            about = "failed"
             answer = homegpu.pack({"session": self.session, "error": type(e).__name__})
         ms = 1000 * (time.monotonic() - t)
         status, _ = self._post(f"/api/gpu-worker/result/{int(job['id'])}", answer, 20)
         if status != 200:
             raise ConnectionError(f"HTTP {status} for a result")
         self.done += 1
-        self.log(f"{len(arrays['pixels'])} photo(s), {job['backbone']}, {job['kind']}: {ms:.0f} ms")
+        self.log(f"{about}: {ms:.0f} ms")
         return True
+
+    def _find(self, job: dict, arrays: dict) -> tuple[str, dict[str, np.ndarray]]:
+        """A whole find: every pass over its squares, one photo at a time, so that a photo's
+        vector is the same whatever it came with."""
+        squares = [homegpu.unsqueeze(arrays[f"s{i}"], want) for i, want in enumerate(job["squares"])]
+        out = {}
+        for i, (backbone, kind, which) in enumerate(job["passes"]):
+            rows = [self.engine.run(backbone, kind, squares[s][None]) for s in which]
+            for name in homegpu.KINDS[kind]:
+                out[f"{i}.{name}"] = np.concatenate([r[name] for r in rows])
+        return f"{len(squares)} photo(s), {len(job['passes'])} pass(es) each", out
 
     def _loop(self) -> None:
         wait = FIRST_RETRY
@@ -162,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     worker = Worker(args.url, key, engine, log=log)
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: worker.stop.set())
-    log(f"ready; asking {worker.url} for work")
+    log(f"ready; session {homegpu.short(worker.session)}; asking {worker.url} for work")
     return worker.run()
 
 

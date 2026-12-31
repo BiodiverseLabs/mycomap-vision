@@ -9,6 +9,7 @@ are in guards.py and set from the environment. Sign-in with a mycomap.org accoun
 
 from __future__ import annotations
 
+import contextlib
 import html
 import io
 import json
@@ -1792,6 +1793,30 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         2026-10-12). Last in the tuple: whether any of it came from a GPU worker (homegpu.py).
         Call with gpu_lock held."""
         used_before = gpu_worker.used if gpu_worker else 0
+        with sent_ahead(ident, model, [image]):
+            return read_one(ident, model, image) + (
+                bool(gpu_worker) and gpu_worker.used != used_before,)
+
+    def sent_ahead(ident: Identifier, model, images: list):
+        """While these photos are read: their vectors for every pass embed_one will make, fetched
+        from a GPU worker in one trip when there is one (homegpu.Hub.ahead). The gate's pass
+        goes along even where the quick check may do without it: the square is sent anyway, and
+        the pass costs the GPU some 20 ms where a trip of its own costs far more. Nothing reads
+        it then, so it counts nowhere."""
+        if not gpu_worker:
+            return contextlib.nullcontext()
+        wants = []
+        try:
+            wants.append((model, ident.encode_kind(model)))
+            which = getattr(getattr(ident, "gate_pass", None), "which", None)
+            if which is not None:
+                wants.append(which())
+        except Exception as e:  # noqa: BLE001 - embed_one meets it again, and says so its own way
+            note(f"[gpu-worker] passes not known ahead: {type(e).__name__}: {e}")
+        return gpu_worker.ahead([w for w in wants if isinstance(w[0], homegpu.WorkerFirst)], images)
+
+    def read_one(ident: Identifier, model, image) -> tuple:
+        """embed_one's part but its last."""
         prepare = getattr(model, "prepare", None) or (lambda im: im)
         vecs, base = ident.encode(model, [prepare(image)])
         vector = normalise(vecs)[0].astype(np.float32)
@@ -1814,7 +1839,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         tag = tagger.tag(base)[0] if tagger is not None and base is not None else None
         second = np.asarray(read[0]) if read is not None and read is not base else None
         return (vector, (None if base is None or base is vecs else np.asarray(base[0])), verdict,
-                tag, second, bool(gpu_worker) and gpu_worker.used != used_before)
+                tag, second)
 
     def embed_and_score(ident: Identifier, backbone: str, images: list, context: "Context",
                         may_show, timer: "apiv1.Timer", top_k: int = 5,
@@ -1837,8 +1862,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         (for the logs; never in the answer)."""
         def embed():                                 # the worker holds gpu_lock
             model = backbone_model(backbone)
-            parts = [p if p is not None else embed_one(ident, model, im)
-                     for im, p in zip(images, ready)]
+            with sent_ahead(ident, model, [im for im, p in zip(images, ready) if p is None]):
+                parts = [p if p is not None else embed_one(ident, model, im)
+                         for im, p in zip(images, ready)]
             for photo, part in zip(ahead or [], parts):
                 photo.remember(ident, part)
             judged = [p[2] for p in parts]
@@ -2864,6 +2890,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             raise NoBaseVector(f"{backbone}'s gate reads {gate_base} vectors, but no second "
                                f"pass could make them ({'; '.join(tried)}); it is not served "
                                "ungated")
+
+        def which() -> tuple:
+            """(model, kind of pass) run() will make, when that model is loaded already."""
+            for name in sorted(b for b in backbones if b in limits.allowed_backbones
+                               and b != backbone and b not in cross
+                               and readers.base(b) == gate_base):
+                if getattr(backbones[name], "base_name", None) == gate_base:
+                    return backbones[name], "encode_base"
+            return None, ""
+        run.which = which
         return run
 
     # Set once the preload is done (or failed, or there is none): the Human Feedback lists'
