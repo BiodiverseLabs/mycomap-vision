@@ -463,3 +463,15 @@ def test_the_gates_pass_goes_along(weights):
     assert Identifier.encode_kind(ident, Model()) == "encode"
     ident.base_name = lambda: None
     assert Identifier.encode_kind(ident, Model()) == "encode"
+
+
+@pytest.mark.parametrize("n, slowest, limit", [(1, 0.9, 2.0), (5, 2.6, 4.0)])
+def test_the_wait_for_a_lost_worker_is_short_but_not_for_a_slow_normal_trip(monkeypatch, n, slowest,
+                                                                            limit):
+    """`slowest`: the longest normal trips in the internet test of 2026-12-30."""
+    hub, took = hub_of(), [slowest]
+    job = homegpu.Job("1", "m1", "encode", None)
+    monkeypatch.setattr(job.done, "wait", lambda t: t >= took[0])    # answered after so long
+    assert hub._wait([job], n) is None
+    took[0] = limit + 0.01
+    assert hub._wait([job], n) == f"no answer in {limit:.1f} s"
