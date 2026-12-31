@@ -11,6 +11,13 @@ the names of other life run here too, but on the vectors, so they read a worker'
                                    <-----       a job: backbone, which vectors, pixels
     POST /api/gpu-worker/result/ID ----->       the vectors
 
+**One trip per find.** Every pass a find's photos will need (each model's, and the not-a-fungus
+check's) goes out as one job before the first is read (`Hub.ahead`), each different square once
+and losslessly compressed. The passes then pick their vectors up by the exact pixels, model and
+kind (`WorkerFirst._run`); one that finds nothing asks for itself, or is made here, as before.
+The worker still runs each photo alone, so a photo's vector never depends on its neighbours. A
+worker or site from before this goes on with one job per pass.
+
 The worker only makes outgoing HTTPS calls, so its computer opens no port.
 
 **What leaves the box**: the model's input square (336 x 336 px, 8-bit), and nothing else: not
@@ -37,6 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import itertools
 import json
 import os
@@ -44,6 +52,8 @@ import secrets
 import struct
 import threading
 import time
+from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,7 +70,10 @@ MIN_COSINE = 0.999
 CHECK_EVERY = 20            # one answer in this many, on average, at random
 LOCK_FILE = "gpu-worker-locked-out.json"
 MIN_KEY = 32
-MAX_BODY = 4 * 1024 * 1024
+MAX_BODY = 4 * 1024 * 1024  # what a worker may send
+MAX_JOB = MAX_BODY          # and is sent at once: a bigger find goes as several jobs
+FIND, WEBP = "find", "webp"  # what a worker says it can do: a whole find in one job, WebP squares
+KEPT_TRIPS, KEPT_CHECKS = 200, 50       # what state() reads its figures from
 KINDS = {"encode": ("vector",), "encode_with_base": ("vector", "base"), "encode_base": ("base",)}
 
 
@@ -117,6 +130,49 @@ def to_input(pixels: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarra
     return (pixels.astype(np.float32) / np.float32(255.0) - mean) / std
 
 
+def digest(pixels: np.ndarray) -> str:
+    """Names one photo's square (3, h, w), exactly."""
+    return hashlib.sha256(repr(pixels.shape).encode() + np.ascontiguousarray(pixels).tobytes()
+                          ).hexdigest()
+
+
+def can_webp() -> bool:
+    try:
+        from PIL import features
+        return bool(features.check("webp"))
+    except Exception:  # noqa: BLE001 - then squares travel uncompressed
+        return False
+
+
+def squeeze(pixels: np.ndarray, webp: bool) -> np.ndarray:
+    """One square as it travels: lossless WebP bytes (1-D), or the pixels themselves (3-D) where
+    that can't be done or saves nothing. The worker checks what it unpacks against the digest."""
+    if webp and pixels.ndim == 3 and pixels.shape[0] == 3:
+        try:
+            from PIL import Image
+            out = io.BytesIO()
+            Image.fromarray(np.ascontiguousarray(pixels.transpose(1, 2, 0))).save(
+                out, "WEBP", lossless=True, quality=0, method=0, exact=True)
+            if out.tell() < pixels.nbytes:
+                return np.frombuffer(out.getvalue(), np.uint8)
+        except Exception:  # noqa: BLE001 - the plain pixels always work
+            pass
+    return pixels
+
+
+def unsqueeze(sent: np.ndarray, want: str) -> np.ndarray:
+    """squeeze undone. ValueError unless it is exactly the square the box named."""
+    if sent.dtype != np.uint8 or sent.ndim not in (1, 3):
+        raise ValueError(f"not a square: {sent.dtype} {sent.shape}")
+    if sent.ndim == 1:
+        from PIL import Image
+        with Image.open(io.BytesIO(sent.tobytes()), formats=["WEBP"]) as im:
+            sent = np.asarray(im.convert("RGB")).transpose(2, 0, 1)
+    if digest(sent) != want:
+        raise ValueError("a square did not survive the trip")
+    return sent
+
+
 def _utc() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -136,11 +192,44 @@ class Job:
     id: str
     backbone: str
     kind: str
-    pixels: np.ndarray
+    pixels: np.ndarray | None
     done: threading.Event = field(default_factory=threading.Event)
     session: str | None = None              # the worker that took it
     arrays: dict | None = None
     error: str | None = None
+    needs: dict[str, str] = field(default_factory=dict)      # model -> weights it must hold
+    asks: frozenset = frozenset()                             # and what it must be able to do
+    # A whole find's (`FIND`): the squares as they travel, their digests, and the passes, each
+    # (model, kind, which squares).
+    squares: list[np.ndarray] = field(default_factory=list)
+    digests: list[str] = field(default_factory=list)
+    passes: list[tuple[str, str, list[int]]] = field(default_factory=list)
+    asked_at: float = 0.0                   # Hub.clock: queued, taken by a worker, answered
+    taken_at: float = 0.0
+    done_at: float = 0.0
+    worker_ms: float | None = None          # from having the job to having the answer, it says
+
+    def fits(self, models: dict[str, str], can: frozenset) -> bool:
+        return (self.asks <= can and self.backbone in models
+                and all(models.get(m) == w for m, w in self.needs.items()))
+
+    def message(self) -> tuple[dict, dict[str, np.ndarray]]:
+        """What the worker is sent."""
+        if not self.passes:
+            return ({"id": self.id, "backbone": self.backbone, "kind": self.kind},
+                    {"pixels": self.pixels})
+        return ({"id": self.id, "passes": self.passes, "squares": self.digests},
+                {f"s{i}": s for i, s in enumerate(self.squares)})
+
+    def sent_bytes(self) -> int:
+        return (sum(s.nbytes for s in self.squares) if self.passes else self.pixels.nbytes)
+
+
+class Ahead:
+    """A find's vectors, fetched before its photos are read: only while it is being read."""
+    def __init__(self):
+        self.found: dict[tuple[str, str, str], Job] = {}     # (model, kind, digest) -> one photo's
+        self.prepared: dict[tuple[str, int], object] = {}    # (model, id(image)) -> its input
 
 
 class LockedOut(RuntimeError):
@@ -181,16 +270,22 @@ class Hub:
         self._key, self.check_every, self.note = key, max(1, check_every), note
         self.poll_seconds, self.clock = poll_seconds, clock
         self._cond = threading.Condition()
-        self._waiting: list[tuple[str, dict]] = []       # open polls: (session, its models)
+        self._waiting: list[tuple[str, dict, frozenset]] = []  # open polls: (session, its
+                                                               # models, what it can do)
         self._todo: list[Job] = []
         self._taken: dict[str, Job] = {}
         self._ids = itertools.count(1)
-        self._seen: dict[str, tuple[float, dict]] = {}   # session -> (last heard, models)
+        self._seen: dict[str, tuple[float, dict, frozenset]] = {}   # session -> (last heard, ...)
+        self._ahead: Ahead | None = None                 # the find being read (gpu_lock held)
         self.lock_file, self._draw = lock_file, draw
         self._locked_here = False                        # when the file could not be written
         self._lockouts = 0                               # ends the polls open at each one
         self._passed_at: str | None = None               # the last check that passed (UTC)
-        self._used_since = 0                             # worker answers used since then
+        self._used_since: dict[str, dict] = {}           # session -> its answers used since then
+        self._passed: dict[str, str] = {}                # session -> its own last passed check
+        self._matches: deque = deque(maxlen=KEPT_CHECKS)
+        self._lowest_match: float | None = None          # of the checks that passed
+        self._trips: deque = deque(maxlen=KEPT_TRIPS)
         self._answers: dict[tuple[str, str, str], int] = {}
         self._rest_until = 0.0
         self.counts = {"answered": 0, "checked": 0, "failed": 0, "here": 0}
@@ -227,8 +322,14 @@ class Hub:
 
     def _lock_out(self, job: Job, cosine: float) -> None:
         about = {"key": key_id(self._key), "at": _utc(), "model": job.backbone, "pass": job.kind,
-                 "cosine": round(cosine, 6), "last_check_passed": self._passed_at,
-                 "answers_used_since": self._used_since}
+                 "cosine": round(cosine, 6), "session": short(job.session),
+                 "session_last_check_passed": self._passed.get(job.session),
+                 "last_check_passed": self._passed_at,
+                 # Passes whose vectors were used since any session's check last passed:
+                 "answers_used_since": self._used_total(),
+                 "answers_used_since_from_this_session":
+                     self._used_since.get(job.session, {}).get("answers", 0),
+                 "answers_used_since_by_session": {short(s): u for s, u in self._used_since.items()}}
         try:
             if self.lock_file is None:
                 raise OSError("no lock file")
@@ -240,9 +341,13 @@ class Hub:
             self._locked_here = True
             self.note(f"[gpu-worker] lock file not written ({e}): locked out until a restart")
 
+    def _used_total(self) -> int:
+        return sum(u["answers"] for u in self._used_since.values())
+
     # --- a worker's calls ---
 
-    def next_job(self, session: str, models: dict[str, str]) -> Job | None:
+    def next_job(self, session: str, models: dict[str, str],
+                 can: frozenset = frozenset()) -> Job | None:
         """Wait for a job this worker can do. None: nothing came, ask again."""
         with self._cond:
             if self.locked_out():
@@ -250,9 +355,9 @@ class Hub:
             lockouts = self._lockouts
             if len(self._waiting) >= MAX_POLLS:
                 raise OverflowError("too many workers are waiting")
-            me = (session, models)
+            me = (session, models, can)
             self._waiting.append(me)
-            self._heard(session, models)
+            self._heard(*me)
             self._cond.notify_all()
             end = self.clock() + self.poll_seconds
             try:
@@ -262,9 +367,9 @@ class Hub:
                     if self._lockouts != lockouts:
                         raise LockedOut("this key was locked out")
                     for job in self._todo:
-                        if job.backbone in models:
+                        if job.fits(models, can):
                             self._todo.remove(job)
-                            job.session = session
+                            job.session, job.taken_at = session, self.clock()
                             self._taken[job.id] = job
                             return job
                     left = end - self.clock()
@@ -275,9 +380,10 @@ class Hub:
                 if me in self._waiting:
                     self._waiting.remove(me)
                 if self._lockouts == lockouts:           # else it is as if never heard from
-                    self._heard(session, models)
+                    self._heard(*me)
 
-    def finish(self, job_id: str, session: str, arrays: dict | None, error: str | None) -> bool:
+    def finish(self, job_id: str, session: str, arrays: dict | None, error: str | None,
+               worker_ms: float | None = None) -> bool:
         """A worker's answer. False: nobody waits for it any more."""
         with self._cond:
             job = self._taken.get(job_id)
@@ -285,61 +391,204 @@ class Hub:
                 return False
             del self._taken[job_id]
             job.arrays, job.error = arrays, error
+            job.done_at, job.worker_ms = self.clock(), worker_ms
             job.done.set()
             return True
 
-    def _heard(self, session: str, models: dict) -> None:
+    def _heard(self, session: str, models: dict, can: frozenset) -> None:
         now = self.clock()
-        self._seen[session] = (now, models)
-        for old in [s for s, (at, _) in self._seen.items() if now - at > 3600]:
+        self._seen[session] = (now, models, can)
+        for old in [s for s, (at, *_) in self._seen.items() if now - at > 3600]:
             del self._seen[old]
+            self._passed.pop(old, None)
             self._answers = {k: n for k, n in self._answers.items() if k[0] != old}
 
     # --- the box's calls ---
 
-    def _ready(self, backbone: str, weights: str) -> bool:
-        """Whether a worker with these weights is waiting now, or was a moment ago."""
-        def fits(session, models):
-            return models.get(backbone) == weights
+    def _ready(self, job: Job) -> bool:
+        """Whether a worker that can do this job is waiting now, or was a moment ago."""
+        def fits(session, models, can):
+            return job.fits(models, can)
         if any(fits(*w) for w in self._waiting):
             return True
         now = self.clock()
-        if not any(now - at < ALIVE_SECONDS and fits(s, m) for s, (at, m) in self._seen.items()):
+        if not any(now - at < ALIVE_SECONDS and job.fits(m, can)
+                   for at, m, can in self._seen.values()):
             return False
         return self._cond.wait_for(lambda: any(fits(*w) for w in self._waiting), GRACE_SECONDS)
 
     def ask(self, backbone: str, weights: str, kind: str, pixels: np.ndarray,
             dim: int) -> tuple[Job, dict] | None:
         """A worker's vectors for these pixels, or None: compute them here."""
-        with self._cond:
-            if (self.clock() < self._rest_until or self.locked_out()
-                    or not self._ready(backbone, weights)):
-                self.counts["here"] += 1
-                return None
-            job = Job(f"{next(self._ids)}", backbone, kind, pixels)
-            self._todo.append(job)
-            self._cond.notify_all()
-        limit = 3.0 + 0.7 * len(pixels)                 # well under the box's own time
-        if not job.done.wait(limit):
+        job = Job(f"{next(self._ids)}", backbone, kind, pixels, needs={backbone: weights})
+        if not self._put([job]):
             with self._cond:
-                if job in self._todo:
-                    self._todo.remove(job)
-                self._taken.pop(job.id, None)
-            return self._failed(f"no answer in {limit:.1f} s")
-        problem = job.error or self._wrong(job, dim)
+                self.counts["here"] += 1
+            return None
+        problem = self._wait([job], len(pixels)) or self._wrong(job.arrays, "", kind, len(pixels), dim)
         if problem:
             return self._failed(problem)
+        self._note_trip([job], len(pixels), 1)
         return job, job.arrays
 
+    def _put(self, jobs: list[Job]) -> bool:
+        """Queue these for a worker; False, and nothing queued, when none can take them now."""
+        with self._cond:
+            if self.clock() < self._rest_until or self.locked_out() or not self._ready(jobs[0]):
+                return False
+            for job in jobs:
+                job.asked_at = self.clock()
+                self._todo.append(job)
+            self._cond.notify_all()
+            return True
+
+    def _wait(self, jobs: list[Job], photos: int) -> str | None:
+        """Wait for all of them, or say what went wrong; then none is left waiting."""
+        limit = 3.0 + 0.7 * photos                       # well under the box's own time
+        end = time.monotonic() + limit
+        problem = None
+        for job in jobs:
+            if not job.done.wait(max(0.0, end - time.monotonic())):
+                problem = f"no answer in {limit:.1f} s"
+            problem = problem or job.error
+            if problem:
+                break
+        if problem:
+            with self._cond:
+                for job in jobs:
+                    if job in self._todo:
+                        self._todo.remove(job)
+                    self._taken.pop(job.id, None)
+        return problem
+
     @staticmethod
-    def _wrong(job: Job, dim: int) -> str | None:
-        for name in KINDS[job.kind]:
-            a = (job.arrays or {}).get(name)
-            if a is None or a.dtype != np.float32 or a.shape != (len(job.pixels), dim):
-                return f"{name}: not {len(job.pixels)} float32 vectors of {dim}"
+    def _wrong(arrays: dict | None, prefix: str, kind: str, photos: int, dim: int) -> str | None:
+        for name in KINDS[kind]:
+            a = (arrays or {}).get(prefix + name)
+            if a is None or a.dtype != np.float32 or a.shape != (photos, dim):
+                return f"{name}: not {photos} float32 vectors of {dim}"
             if not np.isfinite(a).all() or (np.linalg.norm(a, axis=1) == 0).any():
                 return f"{name}: not finite, or zero"
         return None
+
+    # --- a whole find in one trip ---
+
+    @contextmanager
+    def ahead(self, wants: list[tuple["WorkerFirst", str]], images: list):
+        """While these photos are read: their vectors for every (model, kind) they will need,
+        fetched in one trip when a worker can. Never raises; without it the passes ask one by one.
+        Inside another, nothing (the find's trip has been made). Call with gpu_lock held."""
+        if self._ahead is not None or not wants or not images:
+            yield
+            return
+        self._ahead = Ahead()
+        try:
+            try:
+                self._fetch(self._ahead, wants, images)
+            except Exception as e:  # noqa: BLE001 - the passes then go as they always did
+                self._ahead.found.clear()
+                self.note(f"[gpu-worker] not sent ahead: {type(e).__name__}: {e}")
+            yield
+        finally:
+            self._ahead = None
+
+    def _offer(self, wants) -> tuple[list, frozenset]:
+        """The passes a worker that takes whole finds can do, and what it can do; none: ([], ...)."""
+        with self._cond:
+            if self.clock() < self._rest_until or self.locked_out():
+                return [], frozenset()
+            now, best = self.clock(), ([], frozenset())
+            for _, models, can in [*self._waiting, *(("", m, c) for at, m, c in self._seen.values()
+                                                     if now - at < ALIVE_SECONDS)]:
+                fit = [(m, k) for m, k in wants if models.get(m.inner.name) == m._weights]
+                if FIND in can and len(fit) > len(best[0]):
+                    best = (fit, can)
+            return best
+
+    def _fetch(self, ahead: Ahead, wants, images) -> None:
+        start = time.monotonic()
+        wants, can = self._offer(wants)
+        if not wants:
+            return
+        asks = frozenset({FIND, WEBP} & can)
+        prepared = time.monotonic()
+        per_image = []                                   # each: [(model, kind, digest, pixels)]
+        for image in images:
+            per_image.append([(m, k, digest(px), px) for m, k in wants
+                              for px in (to_pixels(m.prepare(image).numpy()[None], *m._norm)[0],)])
+        prepare_s = time.monotonic() - prepared
+        packed = time.monotonic()
+        jobs, size, sent = [], 0, {}
+        for passes in per_image:
+            new = {d: px for _, _, d, px in passes}
+            for d, px in new.items():
+                if d not in sent:
+                    sent[d] = squeeze(px, WEBP in asks)
+            more = sum(sent[d].nbytes for d in new if not jobs or d not in jobs[-1].digests)
+            if not jobs or size + more > MAX_JOB:
+                jobs.append(Job(f"{next(self._ids)}", wants[0][0].inner.name, "", None, asks=asks,
+                                needs={m.inner.name: m._weights for m, _ in wants},
+                                passes=[(m.inner.name, k, []) for m, k in wants]))
+                size, more = 0, sum(sent[d].nbytes for d in new)
+            job, size = jobs[-1], size + more
+            for d in new:
+                if d not in job.digests:
+                    job.digests.append(d)
+                    job.squares.append(sent[d])
+            for (_, _, which), (_, _, d, _) in zip(job.passes, passes):
+                if job.digests.index(d) not in which:
+                    which.append(job.digests.index(d))
+        pack_s = time.monotonic() - packed
+        try:
+            if not self._put(jobs):
+                return
+            problem = self._wait(jobs, len(images))
+            for job in [] if problem else jobs:
+                for i, ((model, kind), (_, _, which)) in enumerate(zip(wants, job.passes)):
+                    problem = problem or self._wrong(job.arrays, f"{i}.", kind, len(which),
+                                                     model.inner.dim)
+            if problem:
+                self._failed(problem)
+                return
+            for job in jobs:
+                for i, (name, kind, which) in enumerate(job.passes):
+                    for row, square in enumerate(which):
+                        ahead.found[name, kind, job.digests[square]] = Job(
+                            job.id, name, kind, None, session=job.session,
+                            arrays={n: job.arrays[f"{i}.{n}"][row:row + 1] for n in KINDS[kind]})
+            self._note_trip(jobs, len(images), len(wants), prepare_s, pack_s)
+        finally:
+            # The box alone would have prepared the photos too (they are not prepared again), and
+            # done none of the rest.
+            self.displaced -= time.monotonic() - start - prepare_s
+
+    def picked_up(self, backbone: str, kind: str, pixels: np.ndarray) -> tuple[Job, dict] | None:
+        """This pass's vectors, when they came ahead: for exactly these pixels."""
+        if self._ahead is None or not self._ahead.found or self.locked_out():
+            return None
+        got = [self._ahead.found.get((backbone, kind, digest(p))) for p in pixels]
+        if not got or any(j is None for j in got) or len({j.session for j in got}) > 1:
+            return None
+        arrays = {n: np.concatenate([j.arrays[n] for j in got]) for n in KINDS[kind]}
+        return Job(got[0].id, backbone, kind, pixels, session=got[0].session, arrays=arrays), arrays
+
+    def _note_trip(self, jobs: list[Job], photos: int, passes: int, prepare_s: float = 0.0,
+                   pack_s: float = 0.0) -> None:
+        """Where one trip's time went. `internet_ms` is from a worker taking the job to its answer
+        being here, less the time the worker says it had it."""
+        asked, taken = min(j.asked_at for j in jobs), max(j.taken_at for j in jobs)
+        slowest = max(jobs, key=lambda j: j.done_at - j.taken_at)
+        round_trip = 1000 * (slowest.done_at - slowest.taken_at)
+        ms = slowest.worker_ms
+        trip = {"at": _utc(), "photos": photos, "passes": passes, "jobs": len(jobs),
+                "sent_kb": round(sum(j.sent_bytes() for j in jobs) / 1000),
+                "prepare_ms": round(1000 * prepare_s), "pack_ms": round(1000 * pack_s),
+                "waiting_ms": round(1000 * (taken - asked)), "round_trip_ms": round(round_trip),
+                "worker_ms": None if ms is None else round(ms),
+                "internet_ms": None if ms is None else round(max(0.0, round_trip - ms))}
+        with self._cond:
+            self._trips.append(trip)
+        self.note("[gpu-worker] trip: " + ", ".join(f"{k} {v}" for k, v in trip.items() if k != "at"))
 
     def _failed(self, why: str) -> None:
         with self._cond:
@@ -366,10 +615,19 @@ class Hub:
         ok = worst >= MIN_COSINE
         with self._cond:
             self.counts["checked"] += 1
+            used = self._used_total()
             if ok:
-                self._passed_at, self._used_since = _utc(), 0
+                self._passed_at, self._used_since = _utc(), {}
+                self._passed[job.session] = self._passed_at
+                self._lowest_match = min(worst, 1.0 if self._lowest_match is None
+                                         else self._lowest_match)
+                self._matches.append({"at": self._passed_at, "model": job.backbone,
+                                      "pass": job.kind, "cosine": round(worst, 7),
+                                      "session": short(job.session)})
             else:
                 self._lock_out(job, worst)
+                if self._ahead is not None:              # nor the rest of what it sent
+                    self._ahead.found.clear()
                 self._answers.clear()                    # let back in, it is checked at once
                 self._lockouts += 1
                 self._waiting.clear()                    # not ready for work from this moment
@@ -378,9 +636,23 @@ class Hub:
                 self.last_error = f"{job.backbone}: cosine {worst:.4f} with the box's own vector"
         if not ok:
             self.note(f"[gpu-worker] LOCKED OUT until someone runs mv gpu-worker allow: "
-                      f"{self.last_error}; {self._used_since} of its answers were used since a "
-                      "check last passed")
+                      f"{self.last_error}; session {short(job.session)}; {used} answers of this "
+                      f"key were used since a check last passed, "
+                      f"{self._used_since.get(job.session, {}).get('answers', 0)} of them this "
+                      "session's")
+        else:
+            self.note(f"[gpu-worker] check passed: {job.backbone}, {job.kind}, cosine {worst:.7f}, "
+                      f"session {short(job.session)}")
         return ok
+
+    def took_theirs(self, job: Job, photos: int) -> None:
+        """A worker's vectors were used, unchecked."""
+        with self._cond:
+            self.used += 1
+            now = _utc()
+            mine = self._used_since.setdefault(job.session, {"answers": 0, "first": now})
+            mine["answers"], mine["last"] = mine["answers"] + 1, now
+            self.displaced += photos * self._box_seconds.get((job.backbone, job.kind), 0.0)
 
     def took_here(self, backbone: str, kind: str, photos: int, seconds: float) -> None:
         """The box made this pass itself: what one costs it."""
@@ -399,9 +671,29 @@ class Hub:
             now = self.clock()
             return {"waiting": len(self._waiting), **self.counts,
                     "resting": now < self._rest_until, "locked_out": self.locked_out(),
-                    "last_heard_seconds": (round(now - max(at for at, _ in self._seen.values()))
+                    "last_heard_seconds": (round(now - max(at for at, *_ in self._seen.values()))
                                            if self._seen else None),
-                    "last_error": self.last_error}
+                    "last_error": self.last_error,
+                    "checks_passed": {"lowest_cosine": (None if self._lowest_match is None
+                                                        else round(self._lowest_match, 7)),
+                                      "last": list(self._matches)},
+                    "answers_used_since_a_check": {short(s): dict(u)
+                                                   for s, u in self._used_since.items()},
+                    "trips": {"count": len(self._trips), "typical": self._typical(),
+                              "last": list(self._trips)[-5:]}}
+
+    def _typical(self) -> list[dict]:
+        """The kept trips' medians, by how many photos they carried."""
+        out = []
+        for photos in sorted({t["photos"] for t in self._trips}):
+            mine = [t for t in self._trips if t["photos"] == photos]
+            row = {"photos": photos, "trips": len(mine)}
+            for k in ("sent_kb", "prepare_ms", "pack_ms", "waiting_ms", "round_trip_ms",
+                      "worker_ms", "internet_ms"):
+                got = [t[k] for t in mine if t[k] is not None]
+                row[k] = round(float(np.median(got))) if got else None
+            out.append(row)
+        return out
 
     def wrap(self, model):
         """`model`, asking a worker first; or `model` itself when that can't be done exactly."""
@@ -410,6 +702,11 @@ class Hub:
         if weights is None or norm is None or not callable(getattr(model, "prepare", None)):
             return model
         return WorkerFirst(model, self, file_sha256(weights), norm)
+
+
+def short(session: str | None) -> str:
+    """A session as the logs name it; the worker prints the same at its start."""
+    return (session or "")[:8]
 
 
 def weights_file(model) -> Path | None:
@@ -437,6 +734,15 @@ class WorkerFirst:
     def __getattr__(self, name):
         return getattr(self.__dict__["inner"], name)
 
+    def prepare(self, image):
+        ahead = self._hub._ahead
+        if ahead is None:
+            return self.inner.prepare(image)
+        key = (self.inner.name, id(image))               # the find's photos outlive its reading
+        if key not in ahead.prepared:
+            ahead.prepared[key] = (image, self.inner.prepare(image))
+        return ahead.prepared[key][1]
+
     def encode(self, items):
         return self._run("encode", items)
 
@@ -452,7 +758,8 @@ class WorkerFirst:
         start = time.monotonic()
         if items:
             pixels = to_pixels(np.stack([i.numpy() for i in items]), *self._norm)
-            got = self._hub.ask(self.inner.name, self._weights, kind, pixels, self.inner.dim)
+            got = (self._hub.picked_up(self.inner.name, kind, pixels)
+                   or self._hub.ask(self.inner.name, self._weights, kind, pixels, self.inner.dim))
         waited = time.monotonic() - start
         self._hub.displaced -= waited
         if got is None:
@@ -464,9 +771,7 @@ class WorkerFirst:
                 names = KINDS[kind]
                 self._hub.checked(job, dict(zip(names, here if len(names) > 1 else (here,))))
             return here                                  # the box's own, whatever the check says
-        self._hub.used += 1
-        self._hub._used_since += 1
-        self._hub.displaced += len(items) * self._hub._box_seconds.get((self.inner.name, kind), 0.0)
+        self._hub.took_theirs(job, len(items))
         out = tuple(arrays[n] for n in KINDS[kind])
         return out if len(out) > 1 else out[0]
 
