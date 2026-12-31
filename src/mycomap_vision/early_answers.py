@@ -104,7 +104,8 @@ create table if not exists early_answers (
     depth            integer not null,   -- how deep the ranked names go
     ranks_json       text not null,      -- {"species": [{"name", "confidence"}], "genus", "family"}
     provenance       text not null,      -- early_answers.PROVENANCES
-    recorded_at      real not null
+    recorded_at      real not null,
+    worker_photos    integer             -- photos read with a GPU worker's vectors (homegpu.py); null: not known
 );
 create index if not exists early_answers_first
     on early_answers (source, observation_id, model, answered_at, id);
@@ -139,7 +140,7 @@ begin select raise(abort, 'early_outcomes is a ledger: no DELETE'); end;
 COLUMNS = ("source", "observation_id", "model", "answered_at", "answered_utc", "path",
            "asked_by", "release", "answers_version", "code_version", "place_used", "date_used",
            "excluded_reference", "left_out_photos", "depth", "ranks_json", "provenance",
-           "recorded_at")
+           "recorded_at", "worker_photos")
 INSERT = (f"insert into early_answers ({', '.join(COLUMNS)}) "
           f"values ({', '.join('?' for _ in COLUMNS)})")
 
@@ -164,6 +165,12 @@ def connect(path: Path | None) -> sqlite3.Connection:
         conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         conn.execute("pragma journal_mode = wal")
     conn.executescript(SCHEMA)
+    if "worker_photos" not in {r[1] for r in conn.execute("pragma table_info(early_answers)")}:
+        try:                                    # a file from before the column
+            conn.execute("alter table early_answers add column worker_photos integer")
+        except sqlite3.OperationalError as e:   # another process just added it
+            if "duplicate column" not in str(e):
+                raise
     conn.commit()
     return conn
 
@@ -189,7 +196,7 @@ def make_row(*, source: str, observation_id: str, model: str, answered_at: float
              lists: dict, depth: int, asked_by: str | None = None, release=None,
              answers_version=None, code_version=None, place_used=None, date_used=None,
              excluded_reference=None, left_out_photos=None, provenance: str = LIVE,
-             recorded_at: float | None = None) -> tuple:
+             recorded_at: float | None = None, worker_photos: int | None = None) -> tuple:
     if path not in PATHS:
         raise ValueError(f"unknown path {path!r}")
     if provenance not in PROVENANCES:
@@ -211,7 +218,8 @@ def make_row(*, source: str, observation_id: str, model: str, answered_at: float
             path, asked_by, text(release), text(answers_version), text(code_version),
             flag(place_used), flag(date_used), flag(excluded_reference),
             None if left_out_photos is None else int(left_out_photos), int(depth), body,
-            provenance, float(time.time() if recorded_at is None else recorded_at))
+            provenance, float(time.time() if recorded_at is None else recorded_at),
+            None if worker_photos is None else int(worker_photos))
 
 
 class Store:

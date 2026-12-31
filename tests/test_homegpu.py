@@ -105,6 +105,9 @@ class Running:
     def __exit__(self, *_):
         self.worker.stop.set()
         self.thread.join(5)
+        end = time.monotonic() + 5                       # its last polls close
+        while self.hub.state()["waiting"] and time.monotonic() < end:
+            time.sleep(0.01)
 
 
 def photos(n=2, seed=0):
@@ -324,3 +327,176 @@ def test_the_worker_reaches_a_site_that_needs_a_sign_in_and_identifying_still_wo
 def test_identifying_with_the_hub_on_and_nobody_connected(conn, tmp_path):
     client = TestClient(seeded_app(conn, tmp_path, gpu_worker=hub_of()))
     assert post_photos(client, [247]).status_code == 200
+
+
+# --- which answers used a worker's vectors ---------------------------------------------------------
+
+class Hybrid(Const):
+    """Const as a fine-tuned model that can be sent: real pixels, the same colour vector."""
+    def __init__(self, name):
+        super().__init__(name)
+        self.meta = {"weights": "m1.pt"}
+        self.transform = SimpleNamespace(transforms=[SimpleNamespace(mean=(0, 0, 0), std=(1, 1, 1))])
+        self.device = "cpu"
+
+    def prepare(self, image):
+        from PIL import Image
+        px = np.asarray(image.convert("RGB").resize((8, 8), Image.NEAREST), np.uint8)
+        return T(homegpu.to_input(px.transpose(2, 0, 1), *homegpu.normalisation(self.transform)))
+
+    def encode(self, items):
+        from PIL import Image
+        if not items or not hasattr(items[0], "numpy"):
+            return super().encode(items)
+        px = [homegpu.to_pixels(i.numpy()[None], *homegpu.normalisation(self.transform))[0]
+              for i in items]
+        return np.asarray(super().encode([Image.fromarray(p.transpose(1, 2, 0)) for p in px]),
+                          np.float32)
+
+
+@pytest.fixture
+def site(conn, tmp_path, weights):
+    """(client, hub, engine) of a seeded site whose model a worker can run."""
+    store = seed_two_species(conn, tmp_path)
+    root = tmp_path / "emb"
+    embed_photos(conn, store, Const("m1"), photos_to_embed(conn, "m1", "large", store.location,
+                 "local"), root / "m1", log=lambda s: None)
+    conn.commit()
+    hub = hub_of()
+    app = create_app(tmp_path / "manifest.sqlite", root, backbone_loader=Hybrid,
+                     limits=open_limits(), background=False, note=lambda s: None, web_dist=None,
+                     gpu_worker=hub)
+    return TestClient(app), hub, Engine(Hybrid("m1"), weights)
+
+
+def logged(client):
+    log = client.app.state.identify_log
+    log.flush()
+    return [r[0] for r in log.conn.execute("select worker_photos from identify_log order by id")]
+
+
+def test_the_log_says_how_many_photos_a_worker_read_and_the_answer_never_does(site):
+    client, hub, engine = site
+    assert post_photos(client, [247], "m1/nearest").status_code == 200      # nobody connected
+    with Running(hub, engine):
+        for reds in ([247], [240, 12], [30]):                               # the first is checked
+            res = post_photos(client, reds, "m1/nearest")
+            assert res.status_code == 200 and "worker" not in res.text
+    assert logged(client) == [0, 0, 2, 1]
+
+
+def test_a_photo_sent_ahead_keeps_its_mark_until_it_is_answered():
+    from mycomap_vision import heldphotos, sessions
+    ident = SimpleNamespace(backbone="m1", gate=None, tagger=None, gate_pass=None)
+    held = heldphotos.HeldPhotos().add("me", b"x")
+    held.remember(ident, ("v", None, None, None, None, True))
+    assert held.parts(ident)[5] is True
+    v = np.zeros(2, np.float32)
+    assert sessions.Photo("a", v, None, None, None, (None, None, None)).by_worker is False
+
+
+@pytest.mark.parametrize("module,table,keep", [
+    ("identifylog", "identify_log", lambda m, **k: m.make_row("site_upload", 1.0, fresh=True, **k)),
+    ("early_answers", "early_answers", lambda m, **k: m.make_row(
+        source="inat", observation_id="1", model="m", answered_at=1.0, path="v1_observation",
+        lists={}, depth=5, **k))])
+def test_a_log_from_before_the_mark_keeps_its_rows_and_gains_the_column(tmp_path, module, table, keep):
+    import importlib
+    import sqlite3
+    m = importlib.import_module(f"mycomap_vision.{module}")
+    path = tmp_path / "old.sqlite"
+    old = sqlite3.connect(path)
+    schema = "\n".join(ln for ln in m.SCHEMA.splitlines() if "worker_photos" not in ln)
+    schema = schema.replace("not null,     -- identifylog.PROV", "not null      -- identifylog.PROV").replace(
+        "recorded_at      real not null,", "recorded_at      real not null")
+    old.executescript(schema)
+    old.execute(m.INSERT.replace(", worker_photos", "").replace("?, ?)", "?)"), keep(m)[:-1])
+    old.commit()
+    old.close()
+    for _ in range(2):                                                      # and only once
+        conn = m.connect(path)
+    conn.execute(m.INSERT, keep(m, worker_photos=2))
+    assert [r[0] for r in conn.execute(f"select worker_photos from {table} order by id")] == [None, 2]
+    with pytest.raises(sqlite3.DatabaseError):                              # still append-only
+        conn.execute(f"update {table} set worker_photos = 0")
+
+
+# --- the queue plans by the box alone -----------------------------------------------------------------
+
+def test_the_queue_never_takes_in_more_than_the_box_alone_could_finish(weights, monkeypatch):
+    from mycomap_vision.workqueue import Busy, Job, ModelQueue
+    now = [0.0]
+    monkeypatch.setattr(homegpu.time, "monotonic", lambda: now[0])
+
+    class Slow(Model):
+        def encode(self, items):
+            now[0] += 3.0 * len(items)                                      # the box: 3 s a photo
+            return super().encode(items)
+    hub, here, there = hub_of(clock=lambda: now[0]), Slow(), Model()
+    model = hub.wrap(here)
+
+    def ask(backbone, w, kind, pixels, dim):                                # a worker: 0.1 s
+        now[0] += 0.1
+        job = homegpu.Job("1", backbone, kind, pixels, session="s")
+        job.arrays = Engine(there, weights).run(backbone, kind, pixels)
+        return job, job.arrays
+    monkeypatch.setattr(hub, "ask", ask)
+    q = ModelQueue(threading.Lock(), max_wait=20.0, embed_seconds=1.0, search_seconds=0.0,
+                   clock=lambda: now[0], start=False, displaced=hub.displaced_seconds,
+                   on_batch=lambda n, s: took.append(s))
+    took: list = []
+    items = [model.prepare(p) for p in photos(1)]
+    for i in range(30):                                                     # whole, or in steps
+        job = Job("k", 1, lambda: np.zeros((1, 4)) if i % 2 else model.encode(items), None,
+                  lambda v, s: {}, steps=[lambda: model.encode(items)] if i % 2 else [])
+        if job.steps:
+            q.run_step(job)
+        q.run_batch([job])
+    assert took[-1] == pytest.approx(0.1)                                   # the chart: as it was
+    assert q.embed_seconds == pytest.approx(3.0, abs=0.01)                  # the plan: the box's
+    q._jobs = [Job("k", 7, None, None, None)]
+    with pytest.raises(Busy):
+        q.admit()
+
+
+def with_worker(monkeypatch, module, hub):
+    """A test module's own site, with this hub and a model a worker can run."""
+    monkeypatch.setattr(module, "create_app", lambda *a, **k: create_app(
+        *a, **{**k, "gpu_worker": hub, "backbone_loader": Hybrid}))
+
+
+def test_a_find_by_number_is_marked_in_the_early_answers_and_whenever_it_is_served_again(
+        conn, tmp_path, weights, monkeypatch):
+    import test_run_links
+    from test_early_answers import SERVER, kept
+    hub = hub_of()
+    with_worker(monkeypatch, test_run_links, hub)
+    app, _, _ = test_run_links.site(conn, tmp_path, by_observation=True)
+    c = test_run_links.visitor(app)
+    url, again = "/api/v1/identify/inat/555", {"rerun": True}
+    said = [c.post(url, headers=SERVER)]                                    # nobody connected
+    with Running(hub, Engine(Hybrid("m1"), weights)):
+        said.append(c.post(url, json=again, headers=SERVER))                # photo 1 is checked
+        said.append(c.post(url, json=again, headers=SERVER))
+    said.append(c.post(url, headers=SERVER))                                # kept, served again
+    said.append(c.get("/api/v1/answers/inat/555", headers=SERVER))
+    said.append(test_run_links.by_link(test_run_links.person(app, "u"), "inat", 555))
+    assert all(r.status_code == 200 and "worker" not in r.text for r in said), [
+        r.text[:200] for r in said if r.status_code != 200 or "worker" in r.text]
+    assert [r["worker_photos"] for r in kept(app)] == [0, 1, 2]
+    assert logged(c) == [0, 1, 2, 2, 2, 2]
+
+
+def test_a_session_counts_the_photos_a_worker_read_after_it_has_gone(
+        conn, tmp_path, weights, monkeypatch):
+    import test_api_v1_sessions as ses
+    hub = hub_of()
+    with_worker(monkeypatch, ses, hub)
+    client = ses.app(conn, tmp_path)
+    sid = ses.open_session(client)["session_id"]
+    with Running(hub, Engine(Hybrid("m1"), weights)):
+        for red, ref in ((247, "a"), (240, "b")):                           # "a" is checked
+            assert ses.add(client, sid, red, ref).status_code == 200
+    res = ses.add(client, sid, 12, "c")
+    assert res.status_code == 200 and "worker" not in res.text
+    assert logged(client) == [0, 1, 1]

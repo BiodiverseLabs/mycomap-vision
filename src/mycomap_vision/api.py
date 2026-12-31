@@ -805,7 +805,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     model_queue = workqueue.ModelQueue(
         gpu_lock, max_wait=_setting_number("MV_QUEUE_MAX_WAIT") or 20.0,
         max_batch_photos=int(_setting_number("MV_QUEUE_BATCH_PHOTOS") or 20), note=note,
-        on_batch=speed_log.record)
+        on_batch=speed_log.record,
+        displaced=gpu_worker.displaced_seconds if gpu_worker else None)
     app.state.model_queue = model_queue
     # Quotas (quotas.py, MV_QUOTAS off|count|enforce): monthly identifications per member,
     # counted here, durable on the box, reported to mycomap.org every few minutes.
@@ -1787,7 +1788,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         is embedded on its own, by /identify and by sessions alike, so the same photo
         always gets the same vector: a forward pass over a batch differs from one over a
         single photo by ~1e-4, enough to swap near-tied names (integration testing,
-        2026-10-12). Call with gpu_lock held."""
+        2026-10-12). Last in the tuple: whether any of it came from a GPU worker (homegpu.py).
+        Call with gpu_lock held."""
+        used_before = gpu_worker.used if gpu_worker else 0
         prepare = getattr(model, "prepare", None) or (lambda im: im)
         vecs, base = ident.encode(model, [prepare(image)])
         vector = normalise(vecs)[0].astype(np.float32)
@@ -1810,7 +1813,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         tag = tagger.tag(base)[0] if tagger is not None and base is not None else None
         second = np.asarray(read[0]) if read is not None and read is not base else None
         return (vector, (None if base is None or base is vecs else np.asarray(base[0])), verdict,
-                tag, second)
+                tag, second, bool(gpu_worker) and gpu_worker.used != used_before)
 
     def embed_and_score(ident: Identifier, backbone: str, images: list, context: "Context",
                         may_show, timer: "apiv1.Timer", top_k: int = 5,
@@ -1819,7 +1822,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         vectors: list | None = None, pooled: list | None = None,
                         include=(), deep: list | None = None,
                         ahead: "list[heldphotos.Held] | None" = None,
-                        other_life: bool = False) -> dict:
+                        other_life: bool = False, by_worker: list | None = None) -> dict:
         """One model's answer through the queue, timed: waiting, embedding, scoring.
         `hidden`: reference columns left out (Identifier.identify_vectors). `vectors`, when
         given, gets the photos' vectors appended (for yours.for_person). `pooled`, when
@@ -1828,7 +1831,9 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         though their photo-type tag would leave them out (phototypes.decide). `deep`, when
         given, gets the answer's names ten deep (Identifier.identify_vectors). `other_life`:
         the website's answer, which names other life where no photo shows a fungus and adds
-        Ecology notes (site_life.py), from the BioCLIP 2.5 vectors this pass already made."""
+        Ecology notes (site_life.py), from the BioCLIP 2.5 vectors this pass already made.
+        `by_worker`, when given, gets how many photos were read with a GPU worker's vectors
+        (for the logs; never in the answer)."""
         def embed():                                 # the worker holds gpu_lock
             model = backbone_model(backbone)
             parts = [p if p is not None else embed_one(ident, model, im)
@@ -1840,6 +1845,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             tagged = [p[3] for p in parts]
             tags.append(tagged if all(t is not None for t in tagged) else None)
             bases.append([life_vector(ident, p) for p in parts])
+            if by_worker is not None:
+                by_worker.append(sum(bool(p[5]) for p in parts))
             return np.stack([p[0] for p in parts])
 
         def finish(vecs, sims):
@@ -2019,10 +2026,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
         for backbone, method in wanted:
             ident = site_index(backbone, method, view, timer)
             vectors: list = []
+            by_worker: list = []
             pooled = embed_and_score(ident, backbone, images, context, may_show, timer,
                                      n_specimens=yours.POOL, vectors=vectors, include=include,
-                                     ahead=ahead, other_life=True)
-            answered.append((backbone, method, served_version(backbone, method, ident)))
+                                     ahead=ahead, other_life=True, by_worker=by_worker)
+            answered.append((backbone, method, served_version(backbone, method, ident),
+                             sum(by_worker)))
             result, spare = yours.split_pool(pooled)
             vecs = vectors[0] if vectors else None
             if run_store is not None:
@@ -2042,10 +2051,10 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 out["run"] = run
             inat_kept(inat_key, rid, who)
         asker = identifylog.site_asker(who)
-        for backbone, method, version in answered:
+        for backbone, method, version, n_worker in answered:
             log_answer(identifylog.SITE_UPLOAD, fresh=True, model=f"{backbone}/{method}",
                        answers_version=version, release=release_now, asked_by=asker,
-                       run_id=(out.get("run") or {}).get("id"))
+                       run_id=(out.get("run") or {}).get("id"), worker_photos=n_worker)
         inat = inat_view(inat_key, who, results)
         if inat is not None:
             out["inat"] = inat
@@ -3415,7 +3424,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                    answers_version=served_version(backbone, method, ident),
                    release=release_now,
                    asked_by=identifylog.Asker("reviewer", str(reviewer.get("sub") or "") or None,
-                                              reviewer.get("name")))
+                                              reviewer.get("name")),
+                   worker_photos=0)                      # the box's own reference vectors
         return {"available": True, "model": f"{backbone}/{method}",
                 "top5": [[c["name"], c["score"]] for c in result["ranks"]["species"][:5]]}
 
@@ -4200,11 +4210,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                              [found for _, found in read])
                 view = permission_view()
                 ident = v1_index(backbone, method, view, timer)
+                by_worker: list = []
                 result = embed_and_score(
                     ident, backbone, [img for img, _ in read], context,
                     lambda info: view.may_show(info.license_class, info.owner_user_id),
                     timer, top_k, interactive=cred.interactive, higher=True,
-                    include=counted_anyway)
+                    include=counted_anyway, by_worker=by_worker)
             finally:
                 in_flight.leave()
             upload_meter.record("api", len(read), hashes)
@@ -4216,7 +4227,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             log_answer(identifylog.V1_IDENTIFY, fresh=True, model=f"{backbone}/{method}",
                        answers_version=served_version(backbone, method, ident),
                        release=release_now, asked_by=identifylog.credential_asker(cred),
-                       client_ref=client_ref)
+                       client_ref=client_ref, worker_photos=sum(by_worker))
             return JSONResponse(body, headers={"Cache-Control": "no-store",
                                                "Server-Timing": apiv1.Timer.header(body["timing"])})
 
@@ -4374,6 +4385,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     body["excluded_reference"] = ({"source": source, "source_id": number}
                                                   if own else None)
                     body["left_out_photos"] = int(left or 0)
+                    body["worker_photos"] = held.get("worker_photos")
                     if held.get("release") is not None and body["model"].get("data") is not None:
                         # The release it was kept under, for the model the card describes
                         # only (answer_model): never a card on another model's answer.
@@ -4389,14 +4401,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             def log_kept_v1(path: str, body: dict, source: str, number: str, backbone: str,
                             method: str, kept_key: str, site_key: str, cred,
                             client_ref: str | None = None) -> None:
-                """A kept answer served in the v1 shape (held_v1), as a log row."""
+                """A kept answer served in the v1 shape (held_v1), as a log row. Takes
+                `worker_photos` out of `body`: it is for the log only."""
+                worker_photos = body.pop("worker_photos", None)
                 log_answer(path, fresh=False, source=source, observation_id=number,
                            answer_key=site_key if body.get("kept_from") == "site" else kept_key,
                            answers_version=(body.get("model") or {}).get("answers_version"),
                            model=f"{backbone}/{method}",
                            release=(body.get("model") or {}).get("version"),
                            asked_by=identifylog.credential_asker(cred), client_ref=client_ref,
-                           run_id=(body.get("run") or {}).get("id"))
+                           run_id=(body.get("run") or {}).get("id"), worker_photos=worker_photos)
 
             def v1_identify_observation(request: Request, source: str, observation_id: str,
                                         payload: dict | None = Body(None)):
@@ -4563,6 +4577,7 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                     # Identify page so opening the observation there runs nothing again.
                     pooled: list = []
                     deep: list = []             # the names ten deep, for early_answers
+                    by_worker: list = []        # none for a reference record's own vectors
                     if len(own):
                         def finish(v, sims):
                             pooled.append(site_answer(ident, v, sims, None, may_show, None,
@@ -4583,7 +4598,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                                  higher=True,
                                                  hidden=hidden if len(hidden) else None,
                                                  vectors=got, pooled=pooled,
-                                                 include=counted_anyway, deep=deep)
+                                                 include=counted_anyway, deep=deep,
+                                                 by_worker=by_worker)
                         scored_vecs = got[0] if got else None
                 finally:
                     in_flight.leave()
@@ -4604,9 +4620,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                   "left_out_photos": int(len(hidden))}
                     kept_site, _, _ = site_kept(pooled[0], scored_vecs, hidden, used, site_about)
                     kept_site["release"] = model_card().get("version")
+                    kept_site["worker_photos"] = sum(by_worker)
                     answer_cache.put(site_key, version, tagger_mark(kept_site, backbone), who)
                 answer_cache.put(kept_key, version, tagger_mark(answercache.without_confusions(
-                    {k: v for k, v in body.items() if k not in ("request_id", "timing", "usage")}),
+                    {**{k: v for k, v in body.items()
+                        if k not in ("request_id", "timing", "usage")},
+                     "worker_photos": sum(by_worker)}),
                     backbone), who)
                 body["answered"] = answer_cache.held(kept_key).about(version)
                 body["cached"] = False
@@ -4619,11 +4638,12 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                               place_used=bool(used.get("place_from")),
                               date_used=bool(used.get("date_from")),
                               excluded_reference=bool(len(own)),
-                              left_out_photos=int(len(hidden)))
+                              left_out_photos=int(len(hidden)), worker_photos=sum(by_worker))
                 log_answer(identifylog.V1_OBSERVATION, fresh=True, source=source,
                            observation_id=number, answer_key=kept_key, answers_version=version,
                            model=f"{backbone}/{method}", release=release_now,
-                           asked_by=identifylog.credential_asker(cred), client_ref=client_ref)
+                           asked_by=identifylog.credential_asker(cred), client_ref=client_ref,
+                           worker_photos=sum(by_worker))
                 return JSONResponse(body, headers={
                     "Cache-Control": "no-store",
                     "Server-Timing": apiv1.Timer.header(body["timing"])})
@@ -4784,7 +4804,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                    answers_version=h.version, model=f"{backbone}/{method}",
                                    release=h.payload.get("release"),
                                    asked_by=identifylog.site_asker(request_person),
-                                   run_id=(run or {}).get("id"))
+                                   run_id=(run or {}).get("id"),
+                                   worker_photos=h.payload.get("worker_photos"))
                     inat = inat_view(inat_key, request_person, results)
                     return {"results": results,
                             "context_used": held[0].payload["used"],
@@ -4866,14 +4887,16 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                         own_any, left = own_any or bool(len(own)), max(left, int(len(hidden)))
                         vectors: list = []
                         deep: list = []
+                        by_worker: list = []
                         results.append(embed_and_score(
                             ident, backbone, images, context, may_show, timer,
                             interactive=not bulk,
                             hidden=hidden if len(hidden) else None, n_specimens=yours.POOL,
                             vectors=vectors, include=counted_anyway, deep=deep,
-                            other_life=True))
+                            other_life=True, by_worker=by_worker))
                         scored.append((ident, vectors[0] if vectors else None, hidden))
-                        frozen.append((deep, bool(len(own)), int(len(hidden)), this_used))
+                        frozen.append((deep, bool(len(own)), int(len(hidden)), this_used,
+                                       sum(by_worker)))
                 finally:
                     if not bulk:
                         in_flight.leave()
@@ -4895,10 +4918,11 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                 }
                 table = confused_table()
                 answered = []
-                for key, version, pooled, (ident, vecs, hidden) in zip(keys, versions, results,
-                                                                       scored):
+                for key, version, pooled, (ident, vecs, hidden), (*_, n_worker) in zip(
+                        keys, versions, results, scored, frozen):
                     kept, result, spare = site_kept(pooled, vecs, hidden, used, about)
                     kept["release"] = model_card().get("version")
+                    kept["worker_photos"] = n_worker
                     answer_cache.put(key, version, tagger_mark(kept, ident.backbone), "site")
                     mine = yours.for_person(ident, result, spare, vecs, hidden, linked,
                                             photo_lookup, may_show)
@@ -4910,7 +4934,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                       timer, about, card=not bulk)
                 inat_kept(inat_key, (run or {}).get("id"), request_person)
                 release = model_card().get("version")
-                for (backbone, method), version, pooled, (deep, own_m, left_m, used_m) in zip(
+                for (backbone, method), version, pooled, (
+                        deep, own_m, left_m, used_m, n_worker) in zip(
                         wanted, versions, results, frozen):
                     lists, depth = early_answers.ranked_lists(deep, pooled.get("ranks"), 5)
                     freeze_answer(source=source, observation_id=number,
@@ -4919,13 +4944,15 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
                                   asked_by="site", release=release, answers_version=version,
                                   place_used=bool(used_m.get("place_from")),
                                   date_used=bool(used_m.get("date_from")),
-                                  excluded_reference=own_m, left_out_photos=left_m)
-                for (backbone, method), key, version in zip(wanted, keys, versions):
+                                  excluded_reference=own_m, left_out_photos=left_m,
+                                  worker_photos=n_worker)
+                for (backbone, method), key, version, (*_, n_worker) in zip(
+                        wanted, keys, versions, frozen):
                     log_answer(path, fresh=True, source=source,
                                observation_id=number, answer_key=key, answers_version=version,
                                model=f"{backbone}/{method}", release=release,
                                asked_by=identifylog.site_asker(request_person),
-                               run_id=(run or {}).get("id"))
+                               run_id=(run or {}).get("id"), worker_photos=n_worker)
                 inat = inat_view(inat_key, request_person, answered)
                 return {"results": answered, "context_used": used, "observation": about,
                         "cached": False, "answered": answered[0]["answered"],
@@ -5013,13 +5040,13 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
 
             def embed():                                # the worker holds gpu_lock
                 if image is not None:
-                    vector, base, verdict, tag, second = embed_one(
+                    vector, base, verdict, tag, second, by_worker = embed_one(
                         ident, backbone_model(s.backbone), image)
                     added.append(session_store.Photo(
                         ref=ref, vector=vector, base=base, verdict=verdict,
                         gate_fingerprint=fingerprint if verdict else None, found=found,
                         photo_type=tag, type_fingerprint=type_print if tag else None,
-                        gate_base=second))
+                        gate_base=second, by_worker=by_worker))
                 for p in s.photos:                      # judged by an older gate: again
                     base = p.base if p.base is not None else (
                         p.vector if ident.backbone == ident.base_name() else None)
@@ -5063,7 +5090,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
             log_answer(identifylog.APP_SESSION, fresh=True, model=f"{s.backbone}/{s.method}",
                        answers_version=served_version(s.backbone, s.method, ident),
                        release=release_now, asked_by=identifylog.credential_asker(cred),
-                       client_ref=s.client_ref)
+                       client_ref=s.client_ref,
+                       worker_photos=sum(p.by_worker for p in s.photos))
             return combined
 
         def session_answer(s, timer, cred, **extra) -> JSONResponse:

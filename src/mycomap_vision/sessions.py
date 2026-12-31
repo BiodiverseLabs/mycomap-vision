@@ -47,6 +47,7 @@ class Photo:
     gate_fingerprint: str | None          # which gate judged it (re-judged when it changes)
     found: tuple = (None, None, None)     # its EXIF (latitude, longitude, date), for gaps
     photo_type: dict | None = None        # its photo-type tag (phototypes.py), when tagged
+    by_worker: bool = False               # read with a GPU worker's vectors (homegpu.py)
     type_fingerprint: str | None = None   # which tagger tagged it (tagged again when it changes)
     gate_base: np.ndarray | None = None   # the gate's vector from a second pass, when it reads
                                           # another base than this model's (servedbases.py)

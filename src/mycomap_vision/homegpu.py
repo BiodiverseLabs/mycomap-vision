@@ -3,7 +3,8 @@ box's own CPU always ready to do it instead. Off unless MV_GPU_WORKER_KEY(_FILE)
 
 On the box a photo costs seconds of CPU per model pass, and the search a few hundredths. So only
 the first part moves: the box prepares each photo exactly as before, sends the pixels the model
-would see, and gets the vector back. The gate, the search, the names and the logs stay here.
+would see, and gets the vector back. The search, the names and the logs stay here. The not-a-fungus check, the photo-type tags and
+the names of other life run here too, but on the vectors, so they read a worker's as well.
 
     worker (homeworker.py)                      box
     POST /api/gpu-worker/next      ----->       held open until there is work, or 204
@@ -25,6 +26,9 @@ Its first answer for each model and kind of pass, and one in `check_every` after
 computed here; the box's own is used for that photo, and a worker that differs (cosine below
 MIN_COSINE) is refused until it reconnects. Reference vectors are never made by a worker
 (`local`, used by the nightly update).
+
+**Which answers used a worker's vectors is kept**: `worker_photos` in the identification log and
+in the early answers (identifylog.py, early_answers.py). It is never in a public answer.
 """
 
 from __future__ import annotations
@@ -149,6 +153,10 @@ class Hub:
         self._answers: dict[tuple[str, str, str], int] = {}
         self._rest_until = 0.0
         self.counts = {"answered": 0, "checked": 0, "failed": 0, "here": 0}
+        # Read before and after a photo by whoever holds the model lock:
+        self.used = 0                    # passes whose vectors came from a worker (api.embed_one)
+        self.displaced = 0.0             # box seconds the workers saved, less the waits for them
+        self._box_seconds: dict[tuple[str, str], float] = {}   # (model, pass) -> its own, a photo
         self.last_error: str | None = None
 
     @classmethod
@@ -295,6 +303,18 @@ class Hub:
             self.note(f"[gpu-worker] refused: {self.last_error}")
         return ok
 
+    def took_here(self, backbone: str, kind: str, photos: int, seconds: float) -> None:
+        """The box made this pass itself: what one costs it."""
+        key, each = (backbone, kind), seconds / max(1, photos)
+        old = self._box_seconds.get(key, each)
+        self._box_seconds[key] = old + 0.3 * (each - old)
+
+    def displaced_seconds(self) -> float:
+        """Added to the time a photo took, its change gives what the box alone would have
+        taken: the queue plans by that (workqueue.ModelQueue), so it never takes in work at
+        the GPU's speed that the box could not finish if the worker went away."""
+        return self.displaced
+
     def state(self) -> dict:
         with self._cond:
             now = self.clock()
@@ -350,17 +370,28 @@ class WorkerFirst:
     def _run(self, kind: str, items):
         items = [i if hasattr(i, "numpy") else self.inner.prepare(i) for i in items]
         got = None
+        start = time.monotonic()
         if items:
             pixels = to_pixels(np.stack([i.numpy() for i in items]), *self._norm)
             got = self._hub.ask(self.inner.name, self._weights, kind, pixels, self.inner.dim)
+        waited = time.monotonic() - start
+        self._hub.displaced -= waited
         if got is None:
-            return getattr(self.inner, kind)(items)
+            return self._here(kind, items)
         job, arrays = got
         if self._hub.due_a_check(job):
-            here = getattr(self.inner, kind)(items)
+            here = self._here(kind, items)
             if here is not None:
                 names = KINDS[kind]
                 self._hub.checked(job, dict(zip(names, here if len(names) > 1 else (here,))))
             return here                                  # the box's own, whatever the check says
+        self._hub.used += 1
+        self._hub.displaced += len(items) * self._hub._box_seconds.get((self.inner.name, kind), 0.0)
         out = tuple(arrays[n] for n in KINDS[kind])
         return out if len(out) > 1 else out[0]
+
+    def _here(self, kind: str, items):
+        start = time.monotonic()
+        out = getattr(self.inner, kind)(items)
+        self._hub.took_here(self.inner.name, kind, len(items), time.monotonic() - start)
+        return out

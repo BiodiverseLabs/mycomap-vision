@@ -19,6 +19,8 @@ nightly update takes the same lock between batches). Three rules:
 A job is refused up front when the work already ahead of it is estimated to take more
 than `max_wait` seconds (`Busy`, with that estimate for Retry-After). The estimate uses
 the measured seconds per photo embedded and per search pass, updated after each batch.
+With a GPU worker (homegpu.py) it is still what this server alone would take (`displaced`):
+a worker can go away at any moment, and what was let in must then be finished here.
 
 Timing per job (apiv1.Timer): `embed_ms` its own photos, `score_ms` the shared search plus
 its own scoring, `queue_ms` everything else between arriving here and its answer
@@ -70,6 +72,7 @@ class Job:
     # before `embed`, which then only puts the vectors together. `photos` counts them all.
     steps: list[Callable[[], None]] = field(default_factory=list)
     spent: float = 0.0                              # seconds its steps have taken
+    displaced: float = 0.0                          # ModelQueue.displaced's change over them
     timer: object = None                            # apiv1.Timer, or None
     seq: int = 0
     arrived: float = 0.0
@@ -90,11 +93,15 @@ class ModelQueue:
                  max_batch_photos: int = 20, embed_seconds: float = 1.6,
                  search_seconds: float = 2.0, clock: Callable[[], float] = time.monotonic,
                  note=print, start: bool = True,
-                 on_batch: Callable[[int, float], None] | None = None):
+                 on_batch: Callable[[int, float], None] | None = None,
+                 displaced: Callable[[], float] | None = None):
         self.lock, self.max_wait, self.max_batch_photos = lock, max_wait, max_batch_photos
         # (photos embedded, seconds embedding and searching them) after every batch: the
         # daily speed chart (speedlog.py). Never lets a failure reach the callers.
         self.on_batch = on_batch
+        # A running total (homegpu.Hub.displaced_seconds): added to the time an embed took,
+        # its change over the embed gives the time this server alone would have needed.
+        self.displaced = displaced or (lambda: 0.0)
         self.embed_seconds, self.search_seconds = embed_seconds, search_seconds
         self.clock, self.note = clock, note
         self._jobs: list[Job] = []
@@ -217,13 +224,14 @@ class ModelQueue:
         """Read one photo of a find. True: queue it again, for the next photo or, after the
         last, its answer. False: the photo failed, and the find with it."""
         with self.lock:
-            start = self.clock()
+            start, before = self.clock(), self.displaced()
             try:
                 job.steps.pop(0)()
             except Exception as e:  # noqa: BLE001 - this find's photo; the others go on
                 job.future.set_exception(e)
                 return False
             job.spent += self.clock() - start
+            job.displaced += self.displaced() - before
         return True
 
     def run_batch(self, batch: list[Job]) -> None:
@@ -232,13 +240,14 @@ class ModelQueue:
         with self.lock:
             done: list[tuple[Job, np.ndarray, float]] = []
             for job in batch:
-                start = self.clock()
+                start, before = self.clock(), self.displaced()
                 try:
                     vecs = np.asarray(job.embed())
                 except Exception as e:  # noqa: BLE001 - this job's photos; the rest go on
                     job.future.set_exception(e)
                     continue
                 done.append((job, vecs, job.spent + self.clock() - start))
+                job.displaced += self.displaced() - before
             if not done:
                 return
             start = self.clock()
@@ -274,7 +283,8 @@ class ModelQueue:
         if not done[0][0].measured:                 # one key, so the whole batch is
             return
         self._learn(sum(min(job.photos, len(v)) for job, v, _ in done),
-                    sum(e for _, _, e in done), searched if search is not None else None)
+                    sum(max(0.0, e + job.displaced) for job, _, e in done),
+                    searched if search is not None else None)
         if self.on_batch is not None:
             # Photos embedded now: a session's stored vectors are scored, not embedded.
             fresh = sum(min(job.photos, len(vecs)) for job, vecs, _ in done)

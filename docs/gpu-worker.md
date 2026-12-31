@@ -2,7 +2,11 @@
 
 Turning a photo into a vector takes the server seconds of CPU per model; everything after it takes
 well under a second. With this on, a trusted person's computer with a GPU does that one step. The
-search, the not-a-fungus check, the names, the logs and all the data stay on the server.
+search, the names, the logs and all the data stay on the server.
+
+**The other checks read the worker's vectors too.** The not-a-fungus check, the photo-type tags
+(micrographs, labels) and the names of other life run on the server, but on the vectors. With a
+wrong vector they can be wrong as well: a mushroom called "not a fungus", or a photo left out.
 
 Code: `homegpu.py` (the server's side), `homegpu_api.py` (its two calls), `homeworker.py` (the
 worker). Tests: `tests/test_homegpu.py`.
@@ -29,6 +33,27 @@ The first answer for each model and kind of pass, and one in `MV_GPU_WORKER_CHEC
 computed on both sides; the server's own is used. Between two such checks a worker's answers are
 trusted, so give the key only to someone you would trust with the names on the site. Reference
 vectors (the nightly update) are always computed on the server.
+
+## Which answers used it
+
+`worker_photos` is how many of an answer's photos were read with a worker's vectors, for the
+answer itself or for its not-a-fungus check. 0: the server made them all. Empty: not known (from
+before this was kept). It is in:
+
+- the identification log (`identify_log`), for new answers and for kept ones served again;
+- the early answers (`early_answers`), which are scored against the DNA later;
+- the kept observation answers, so that serving one again logs what made it.
+
+It stays with a photo that was sent ahead or added in the app's session, and is never in an answer
+anyone is given. A photo whose worker vector was only compared with the server's own counts as the
+server's, because the server's own was used.
+
+## When many people ask at once
+
+The queue lets in only what the server alone could finish in time, worker or not, so there is no
+pile of work left behind when a worker goes away. A worker makes each answer faster; it does not
+make the line longer. `embed_seconds_per_photo` in `/api/health` is therefore the server's own
+time, while the daily speed chart shows what the photos really took.
 
 ## Turning it on
 
