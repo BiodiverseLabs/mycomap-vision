@@ -188,6 +188,7 @@ class Hub:
         self._seen: dict[str, tuple[float, dict]] = {}   # session -> (last heard, models)
         self.lock_file, self._draw = lock_file, draw
         self._locked_here = False                        # when the file could not be written
+        self._lockouts = 0                               # ends the polls open at each one
         self._passed_at: str | None = None               # the last check that passed (UTC)
         self._used_since = 0                             # worker answers used since then
         self._answers: dict[tuple[str, str, str], int] = {}
@@ -243,9 +244,10 @@ class Hub:
 
     def next_job(self, session: str, models: dict[str, str]) -> Job | None:
         """Wait for a job this worker can do. None: nothing came, ask again."""
-        if self.locked_out():
-            raise LockedOut("this key is locked out")
         with self._cond:
+            if self.locked_out():
+                raise LockedOut("this key is locked out")
+            lockouts = self._lockouts
             if len(self._waiting) >= MAX_POLLS:
                 raise OverflowError("too many workers are waiting")
             me = (session, models)
@@ -255,6 +257,10 @@ class Hub:
             end = self.clock() + self.poll_seconds
             try:
                 while True:
+                    # A poll open at a lockout ends with it, even if the key is let back in
+                    # before the poll would have run out.
+                    if self._lockouts != lockouts:
+                        raise LockedOut("this key was locked out")
                     for job in self._todo:
                         if job.backbone in models:
                             self._todo.remove(job)
@@ -266,8 +272,10 @@ class Hub:
                         return None
                     self._cond.wait(left)
             finally:
-                self._waiting.remove(me)
-                self._heard(session, models)
+                if me in self._waiting:
+                    self._waiting.remove(me)
+                if self._lockouts == lockouts:           # else it is as if never heard from
+                    self._heard(session, models)
 
     def finish(self, job_id: str, session: str, arrays: dict | None, error: str | None) -> bool:
         """A worker's answer. False: nobody waits for it any more."""
@@ -363,6 +371,10 @@ class Hub:
             else:
                 self._lock_out(job, worst)
                 self._answers.clear()                    # let back in, it is checked at once
+                self._lockouts += 1
+                self._waiting.clear()                    # not ready for work from this moment
+                self._seen.clear()
+                self._cond.notify_all()
                 self.last_error = f"{job.backbone}: cosine {worst:.4f} with the box's own vector"
         if not ok:
             self.note(f"[gpu-worker] LOCKED OUT until someone runs mv gpu-worker allow: "

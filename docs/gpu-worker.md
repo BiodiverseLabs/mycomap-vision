@@ -37,7 +37,8 @@ the server.
 
 ### Locked out
 
-A worker that fails a check gets no more work, whatever restarts, until a person decides. Use one
+A worker that fails a check gets no more work, whatever restarts, until a person decides. Its
+requests for work already open end there too. Use one
 key per computer: the key is what is locked out.
 
     mv gpu-worker            # is it locked out, why, and how many of its answers were used since

@@ -191,6 +191,35 @@ def test_a_worker_that_differs_is_locked_out_until_a_person_lets_it_back_in(
     assert good.calls == 1
 
 
+def test_a_poll_open_at_a_lockout_ends_and_gets_no_photo_after_being_let_back_in(
+        weights, tmp_path):
+    lock, here = tmp_path / "lock.json", Model()
+    hub = hub_of(lock_file=lock, poll_seconds=20.0)                # as long as on the site
+    model, items = hub.wrap(here), [here.prepare(p) for p in photos()]
+    ended = []
+
+    def poll():                                                    # either may get the photo
+        try:
+            job = hub.next_job("s", {"m1": weights})
+            hub.finish(job.id, "s", {"vector": np.array([[1, -9, 5, 1]] * 2, np.float32)}, None)
+            ended.append("answered")
+        except homegpu.LockedOut:
+            ended.append("locked out")
+    polls = [threading.Thread(target=poll, daemon=True) for _ in range(2)]
+    for p in polls:
+        p.start()
+    while hub.state()["waiting"] < 2:
+        time.sleep(0.005)
+    model.encode(items)
+    assert hub.locked_out()
+    lock.unlink()                                                  # let back in at once
+    model.encode(items)                                            # nobody to give it to
+    for p in polls:
+        p.join(2)
+    assert sorted(ended) == ["answered", "locked out"]
+    assert here.calls == 2 and hub.state()["waiting"] == 0
+
+
 def test_a_lock_that_cannot_be_read_or_written_still_locks_out(
         weights, tmp_path, monkeypatch):
     (tmp_path / "junk").write_text("not json")
