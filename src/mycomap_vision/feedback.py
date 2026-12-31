@@ -1269,12 +1269,6 @@ def crops_fingerprint(conn: sqlite3.Connection) -> str:
 # Every other queue stays cut at the fixed research_public.SEAL whatever the setting says,
 # because public Human Feedback shows Vision's top 5 beside a record's name. A judgement with no
 # item type is made the strict way.
-#
-# The v2 test (Stephen, 29 Dec 2026): whatever the setting says, the photo queues too stop at its
-# cut-off, cutoff.S2 (15 Jan 2027 00:00 UTC). A record first validated at or after it is
-# refused as sealed, and one whose dates can't place it before it as unknown. The nightly keeps
-# the tags it could not queue and tries them again each night, so they are queued by themselves
-# once the test is scored and the stop is lifted (a code change).
 POST_SEAL_QUEUES = ("non_specimen_photo", "photo_view")
 
 def record_of_link(link: str) -> str | None:
@@ -1333,22 +1327,13 @@ class SealGate:
     at the earlier of it and the fixed research_public.SEAL, even with the setting lifted
     (strict_seal). `held`: record keys held out of every queue whatever the seal (judged
     "held" before anything else); `hold_all`: the hold list could not be trusted, so every
-    record is held (`hold_problem` says why). `dates(key)`: the record's first green moment, first
-    green day and first nightly listing (cutoff.side), for the v2 test's cut-off; without it
-    the day from `validated` decides."""
+    record is held (`hold_problem` says why)."""
     validated: Callable[[str], str | None]
     v1_keys: frozenset = frozenset()
     seal: str | None = None
     held: frozenset = field(default=frozenset(), repr=False)
     hold_all: bool = False
     hold_problem: str | None = None
-    dates: Callable[[str], tuple | None] | None = None
-
-    def test_side(self, key: str) -> str:
-        """Which side of the v2 test's cut-off the record was first validated on."""
-        from . import cutoff
-        found = self.dates(key) if self.dates is not None else (None, self.validated(key), None)
-        return cutoff.side(*(found or (None, None, None)))
 
     def strict_seal(self) -> str:
         """The seal every queue but the photo queues keeps until submission."""
@@ -1364,14 +1349,7 @@ class SealGate:
         if self.hold_all or key in self.held:
             return "held"
         seal = self.seal_for(item_type)
-        if key in self.v1_keys:
-            return "ok"
-        if item_type in POST_SEAL_QUEUES:       # every other queue stops at an earlier seal
-            from . import cutoff
-            side = self.test_side(key)
-            if side != cutoff.BEFORE:
-                return "sealed" if side == cutoff.AFTER else "unknown"
-        if seal is None:
+        if seal is None or key in self.v1_keys:
             return "ok"
         day = (self.validated(key) or "")[:10]
         seal_day = seal[:10]
@@ -1414,21 +1392,13 @@ class SealGate:
                 r = conn.execute("select validated_on from records where observation_id = ?",
                                  (key,)).fetchone()
             return r[0] if r else None
-
-        from . import cutoff
-        columns = cutoff.date_columns(conn)
-
-        def dates(key: str) -> tuple | None:
-            with lock or contextlib.nullcontext():
-                return conn.execute(f"select {columns} from records where observation_id = ?",
-                                    (key,)).fetchone()
         path = v1_keys_path or config.setting("MV_FEEDBACK_V1_KEYS")
         keys = frozenset(x.strip() for x in Path(path).read_text(encoding="utf-8").split("\n")
                          if x.strip()) if path else frozenset()
         held, hold_all, problem = read_hold_keys(
             hold_keys_path or config.setting("MV_FEEDBACK_HOLD_KEYS"),
             hold_sha256 or config.setting("MV_FEEDBACK_HOLD_SHA256"))
-        return cls(validated, keys, seal_at, held, hold_all, problem, dates)
+        return cls(validated, keys, seal_at, held, hold_all, problem)
 
 
 def seal_check(store: Store, gate: SealGate) -> dict:

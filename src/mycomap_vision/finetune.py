@@ -134,10 +134,6 @@ def build_trainset(conn: sqlite3.Connection, base: str, store_location: str, siz
                              "which records the model may not see")
     shared = evaluate.shared_records(conn, [base], test_days, embeddings_root=embeddings_root,
                                      release=release)
-    from . import cutoff
-    if late := cutoff.not_before(conn, {r.observation_id for r in shared.ref}):
-        raise ValueError(f"{late:,} training records were not first validated before "
-                         f"{cutoff.S2}, the v2 test's cut-off: never trained on")
     left_out = 0
     if public_trainable_only:
         allowed = set(release.photo_ids(("train",), public_trainable_only=True))

@@ -38,10 +38,9 @@ conditions this module keeps:
   apart (twins_hidden; same_find_hidden, of them same_find_fallback by label and day alone),
   the same-label same-day records a known different observer spared (same_find_spared), and
   which form was used (same_find_form).
-- (d) The ledger stops at S2: a record first validated after S2_STOP (2027-01-15T00:00:00Z,
-  the v2-test seal) is refused, fail-closed (s2_allows), until the v2-test sealed run is done
-  and the Paper Coordinator gives the word. S2_STOP is a constant changed by commit, never a
-  setting; the ledger's own trigger refuses such a row too.
+- (d) Lifted (Steve, 2026-12-30: "lets cancel the jan-april hold"). The ledger was to stop at
+  the v2 test's start, 2027-01-15T00:00:00Z; it now has no end date. A ledger made before then
+  still has the trigger that refused later rows: ensure_schema drops it.
 - (e) Nothing from this ledger enters the v1 paper. The beta's row is descriptive: a served
   all-data model.
 - Public display: v1's numbers on live records and the v2-against-v1 comparison stay off the
@@ -158,10 +157,9 @@ ROLLING_DAYS = 7
 DEFAULT_LIMIT = 5000              # answers made in one night (the first night catches up)
 SAVE_EVERY = 50                   # records answered between saves: what a restart can lose
 
-# The Paper Coordinator's ruling (research f79c7d2): the records this ledger may hold. Both
-# are changed by a commit the coordinator asks for, never by a setting.
+# The Paper Coordinator's ruling (research f79c7d2): the records this ledger may hold.
+# Changed by a commit, never by a setting.
 PAIRED_FROM = "2026-11-22T08:24:03+00:00"   # first validated after: the v2 beta's cut
-S2_STOP = "2027-01-15T00:00:00+00:00"       # first validated after: refused (v2-test seal)
 
 RANKS = ("species", "genus", "family")
 KS = (1, 3, 5, 10)                 # evaluate.STANDARD_K
@@ -312,13 +310,8 @@ create table if not exists cut_runs (
 );
 """
 
-# Remade each time from S2_STOP, so a commit that moves the stop moves the ledger's own refusal.
-S2_TRIGGER = """
-drop trigger if exists cut_answers_s2_stop;
-create trigger cut_answers_s2_stop before insert on cut_answers
-when new.green_at > '{stop}'
-begin select raise(abort, 'cut_answers stops at S2: a record first green after {stop}'); end;
-"""
+# The refusal of records first green after 2027-01-15, in ledgers made before the stop was lifted.
+DROP_S2_STOP = "drop trigger if exists cut_answers_s2_stop;"
 
 COLUMNS = ("cohort", "model_id", "backbone", "method", "cut", "record_key", "decided_at",
            "outcome", "green_at", "green_day", "green_rule", "first_green_at", "release",
@@ -389,7 +382,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                 else "an earlier layout (no same-find counts)")
         raise LedgerSchemaRefused(f"cut_answers has {kind}: start a fresh store; it is never "
                                   "altered or deleted here")
-    conn.executescript(SCHEMA + S2_TRIGGER.format(stop=S2_STOP))
+    conn.executescript(SCHEMA + DROP_S2_STOP)
     conn.commit()
 
 
@@ -545,24 +538,6 @@ def after_cut(rec: dict, cut: str) -> tuple[datetime, str] | None:
     return at, rule
 
 
-def s2_allows(rec: dict, stop: str = S2_STOP) -> bool:
-    """Whether the record is known to have been first validated at or before `stop` (S2):
-    .org's first green moment, Vision's first listing, or the end of its first green day is
-    at or before it. Fail-closed: nothing that shows it, or every sign after it, refuses."""
-    at = _moment(stop)
-    bounds = [m for m in (_moment(rec.get("first_green_at")), _moment(rec.get("first_seen_at")))
-              if m is not None]
-    vo = rec.get("validated_on")
-    if vo:
-        try:
-            day = date.fromisoformat(str(vo)[:10])
-            bounds.append(datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
-                          + timedelta(days=1))
-        except ValueError:
-            pass
-    return bool(bounds) and min(bounds) <= at
-
-
 def parse_route(raw) -> dict | None:
     """records.validation_route (JSON, records.route_of) as {"method", "rules_version",
     "vision_roles", "vision_called"}; None when the feed gave none or it can't be read."""
@@ -666,9 +641,6 @@ def candidates(manifest: sqlite3.Connection, model: Declared, done: set[str],
         key = rec["observation_id"]
         if key in held:
             stats["held"] += 1
-            continue
-        if not s2_allows(rec):
-            stats["refused: first green after S2 (v2-test seal)"] += 1
             continue
         if key in done:
             continue
@@ -1286,7 +1258,7 @@ def internal_payload(store: sqlite3.Connection | None, models: list[Declared] | 
     not ruled on), and what is known of skipped_for_person (in the ledger by group, green and
     not scored yet; the open count at .org is not sent: OPEN_SKIPPED_NEEDS). Aggregates only;
     it may name v1. Refused whole (its reason only) when a declaration or the hold list is."""
-    out: dict = {"internal": True, "paired_from": PAIRED_FROM, "s2_stop": S2_STOP,
+    out: dict = {"internal": True, "paired_from": PAIRED_FROM,
                  "public": public(), "public_v1": public_v1(), "cohorts": {}}
     if store is None:
         return out

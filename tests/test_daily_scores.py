@@ -743,37 +743,33 @@ def test_a_route_learned_later_moves_the_record_into_its_group_and_never_changes
     assert ds.report(store, V2, frozenset(), groups=(ds.PRIMARY,))["records"] == 1
 
 
-def test_the_ledger_refuses_records_first_validated_after_s2_fail_closed(conn, store):
-    # The Paper Coordinator's ruling (d): nothing first validated after 2027-01-15T00:00:00Z
-    # until the v2-test sealed run is done and the coordinator gives the word.
-    assert ds.S2_STOP == "2027-01-15T00:00:00+00:00"
+def test_the_ledger_has_no_end_date_and_drops_the_old_stop(conn, store):
+    # Steve, 2026-12-30: the January to April hold is cancelled. A ledger made before that still
+    # has the trigger that refused records first green after 2027-01-15T00:00:00Z.
+    ds.ensure_schema(store)
+    store.execute("create trigger cut_answers_s2_stop before insert on cut_answers "
+                  "when new.green_at > '2027-01-15T00:00:00+00:00' "
+                  "begin select raise(abort, 'cut_answers stops at S2'); end")
+    store.commit()
     add(conn, [
         {"n": "81", "name": "A x", "day": "2027-01-14", "seen": "2027-01-14T05:00:00+00:00"},
         {"n": "82", "name": "A x", "day": "2027-01-16", "moment": "2027-01-16T10:00:00Z",
          "seen": "2027-01-17T03:00:00+00:00"},
-        # Its day is S2's own: nothing shows it was green by 00:00 UTC, so it is refused.
         {"n": "83", "name": "A x", "day": "2027-01-15", "seen": "2027-01-16T03:00:00+00:00"},
-        # .org's moment shows it was green a second before S2.
-        {"n": "84", "name": "A x", "day": "2027-01-14", "moment": "2027-01-14T23:59:59Z",
-         "seen": "2027-01-15T03:00:00+00:00"},
+        {"n": "84", "name": "A x", "day": "2027-06-01", "moment": "2027-06-01T12:00:00Z",
+         "seen": "2027-06-02T03:00:00+00:00"},
     ])
+    keys = ["81", "82", "83", "84"]
     asked: list = []
-    out = ds.score_pending(store, conn, [V2], says({k: True for k in ("81", "82", "83", "84")},
-                                                   asked=asked), frozenset(), companion=V1C)
-    assert sorted(asked) == ["81", "81", "84", "84"], "each model asked about 81 and 84 only"
-    assert sorted({r["record_key"] for r in rows(store, None)}) == ["81", "84"]
-    assert out["v2"]["refused: first green after S2 (v2-test seal)"] == 2
-    assert not ds.s2_allows({}), "no sign of when: refused"
-    # The ledger itself refuses such a row, whoever writes it.
-    ds.ensure_schema(store)
-    row = {c: None for c in ds.COLUMNS}
-    row.update(cohort="v2", model_id="v2", backbone="bb2", method="nearest", cut=CUT,
-               record_key="x", decided_at="2027-01-16T00:00:00+00:00", outcome="scored",
-               green_at="2027-01-15T00:00:01+00:00", green_day="2027-01-15", code_commit="c",
-               route_group="primary", vision_assisted=0, held_by_vision=0)
-    with pytest.raises(sqlite3.DatabaseError, match="stops at S2"):
-        store.execute(f"insert or ignore into cut_answers ({', '.join(ds.COLUMNS)}) values "
-                      f"({', '.join('?' for _ in ds.COLUMNS)})", [row[c] for c in ds.COLUMNS])
+    out = ds.score_pending(store, conn, [V2], says({k: True for k in keys}, asked=asked),
+                           frozenset(), companion=V1C)
+    assert sorted(set(asked)) == keys
+    assert sorted({r["record_key"] for r in rows(store, None)}) == keys
+    assert not [k for k in out["v2"] if "S2" in k]
+    assert not store.execute("select 1 from sqlite_master where name = 'cut_answers_s2_stop'"
+                             ).fetchone()
+    # A record nothing dates is still never scored.
+    assert ds.after_cut({}, CUT) is None
 
 
 def test_the_paired_difference_has_counts_a_paired_interval_and_mcnemar(conn, store):
@@ -1143,7 +1139,7 @@ def test_the_internal_view_is_for_the_server_key_and_admins_and_names_v1(conn, t
     res = visitor(app).get("/api/daily-scores/internal", headers=SERVER)
     assert res.status_code == 200 and res.headers["cache-control"] == "private, no-store"
     body = res.json()
-    assert body["internal"] is True and body["s2_stop"] == ds.S2_STOP
+    assert body["internal"] is True and "s2_stop" not in body
     assert body["paired_from"] == ds.PAIRED_FROM and body["public_v1"] is False
 
 
