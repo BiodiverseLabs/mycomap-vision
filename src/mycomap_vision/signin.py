@@ -125,6 +125,8 @@ def feedback_read_path(method: str, path: str) -> bool:
 # the identification log's read for the paper (identifylog.py), and the paired v1 / v2 scores
 # (daily_scores.internal_payload).
 SELF_CHECKED = ("/api/identify-log/first", "/api/daily-scores/internal")
+# The GPU worker's calls check the worker's own key (homegpu.py); without one they don't exist.
+GPU_WORKER_API = "/api/gpu-worker/"
 
 # Tree identification for treebarkid.com (trees_api.py), open to anyone when it is turned on
 # (MV_TREES; unset, the paths are a 404). It has its own limits, and reads nothing about
@@ -345,7 +347,7 @@ class SigninConfig:
             return False
         # Checks its own caller (mycomap.org's server key, or a signed-in admin), so a
         # server-key call without a cookie reaches it.
-        if path in SELF_CHECKED:
+        if path in SELF_CHECKED or path.startswith(GPU_WORKER_API):
             return False
         if path.startswith(TREES_API):
             return False

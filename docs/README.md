@@ -15,6 +15,7 @@ what changed. Its figures and plans are not today's.
 | [trees.md](trees.md) | reference | tree identification for treebarkid.com: how it works, its limits, how often it is right |
 | [ecology-names-test.md](ecology-names-test.md) | method | how stock BioCLIP 2.5 was tested at naming any kind of life against 828,000 names (method; headline figures in life.md) |
 | [deploy.md](deploy.md) | operations | the vision.mycomap.org server: setup, releases, nightly updates, memory |
+| [gpu-worker.md](gpu-worker.md) | operations | letting a trusted computer's GPU turn photos into vectors for the server |
 | [dataset-release.md](dataset-release.md) | specification | frozen, verifiable dataset releases (v1 cut 2026-10-12), errata, the sealed test |
 | [retrain-v1.md](retrain-v1.md) | specification | the runbook and pre-declared evaluation for the retrain on dataset release v1 |
 | [PLAN.md](PLAN.md) | working plan | the plan, decisions and findings, newest phase first; older sections are history |

@@ -899,7 +899,8 @@ answer was served; the answer key, `answers_version`, model and release; who ask
 signed-in site user's mycomap.org id and name; for v1 and the app, the credential kind
 with its key id or the member's pseudonymous subject; mycomap.org's server key as
 `server`; the Human Feedback reviewer); the caller's `client_ref`; and the run link's id,
-if any. No photo, place, or answer is in it. A refused call is not logged.
+if any; and how many of its photos were read with a GPU worker's vectors
+(`worker_photos`, [gpu-worker.md](gpu-worker.md); empty: not known). No photo, place, or answer is in it. A refused call is not logged.
 
 Rows are only ever inserted: the table refuses UPDATE and DELETE, and nothing in the code
 does either. Writing never fails or slows an answer: rows are queued and written on their

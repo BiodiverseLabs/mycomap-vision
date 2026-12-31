@@ -87,7 +87,8 @@ create table if not exists identify_log (
     asked_by_name   text,              -- a signed-in person's mycomap.org name
     client_ref      text,
     run_id          text,
-    provenance      text not null      -- identifylog.PROVENANCES
+    provenance      text not null,     -- identifylog.PROVENANCES
+    worker_photos    integer             -- photos read with a GPU worker's vectors (homegpu.py); null: not known
 );
 create index if not exists identify_log_by_observation
     on identify_log (source, observation_id, at);
@@ -99,7 +100,8 @@ begin select raise(abort, 'identify_log is append-only: no DELETE'); end;
 
 COLUMNS = ("at", "at_utc", "at_exact", "path", "source", "observation_id", "observation_from",
            "fresh", "answer_key", "answers_version", "model", "release", "asked_by_kind",
-           "asked_by_id", "asked_by_name", "client_ref", "run_id", "provenance")
+           "asked_by_id", "asked_by_name", "client_ref", "run_id", "provenance",
+           "worker_photos")
 INSERT = (f"insert into identify_log ({', '.join(COLUMNS)}) "
           f"values ({', '.join('?' for _ in COLUMNS)})")
 
@@ -155,7 +157,8 @@ def make_row(path: str, at: float, *, fresh: bool, source: str | None = None,
              answer_key: str | None = None, answers_version: str | None = None,
              model: str | None = None, release: str | None = None,
              asked_by: Asker | None = None, client_ref: str | None = None,
-             run_id: str | None = None, provenance: str = LIVE, at_exact: bool = True) -> tuple:
+             run_id: str | None = None, provenance: str = LIVE, at_exact: bool = True,
+             worker_photos: int | None = None) -> tuple:
     if path not in PATHS:
         raise ValueError(f"unknown path {path!r}")
     if provenance not in PROVENANCES:
@@ -173,7 +176,8 @@ def make_row(path: str, at: float, *, fresh: bool, source: str | None = None,
     return (float(at), iso_utc(at), int(bool(at_exact)), path, text(source),
             text(observation_id), observation_from, int(bool(fresh)), text(answer_key),
             text(answers_version), text(model), text(release), asked_by.kind,
-            text(asked_by.id), text(asked_by.name), text(client_ref), text(run_id), provenance)
+            text(asked_by.id), text(asked_by.name), text(client_ref), text(run_id), provenance,
+            None if worker_photos is None else int(worker_photos))
 
 
 def connect(path: Path | None) -> sqlite3.Connection:
@@ -185,6 +189,12 @@ def connect(path: Path | None) -> sqlite3.Connection:
         conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         conn.execute("pragma journal_mode = wal")
     conn.executescript(SCHEMA)
+    if "worker_photos" not in {r[1] for r in conn.execute("pragma table_info(identify_log)")}:
+        try:                                    # a file from before the column
+            conn.execute("alter table identify_log add column worker_photos integer")
+        except sqlite3.OperationalError as e:   # another process just added it
+            if "duplicate column" not in str(e):
+                raise
     conn.commit()
     return conn
 
