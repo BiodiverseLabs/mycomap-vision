@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from .homegpu import MAX_BODY, Hub, pack, unpack
+from .homegpu import MAX_BODY, Hub, LockedOut, pack, unpack
 
 
 def add_routes(app: FastAPI, hub: Hub) -> None:
@@ -37,6 +37,8 @@ def add_routes(app: FastAPI, hub: Hub) -> None:
             raise HTTPException(400, f"not understood: {e}") from None
         try:
             job = await run_in_threadpool(hub.next_job, session, models)
+        except LockedOut as e:
+            raise HTTPException(403, str(e)) from None
         except OverflowError as e:
             raise HTTPException(429, str(e), headers={"Retry-After": "30"}) from None
         if job is None:

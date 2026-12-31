@@ -74,7 +74,7 @@ def weights(tmp_path, monkeypatch):
 
 
 def hub_of(**kw):
-    kw = {"poll_seconds": 0.3, "note": lambda s: None, **kw}
+    kw = {"poll_seconds": 0.3, "note": lambda s: None, "draw": lambda: 1.0, **kw}
     return homegpu.Hub(KEY, **kw)
 
 
@@ -162,15 +162,60 @@ def test_a_worker_answers_and_its_first_answer_is_checked_here(weights):
     assert hub.state()["checked"] == 2 and hub.state()["failed"] == 0
 
 
-def test_a_worker_whose_vectors_differ_is_never_used(weights):
-    hub, here = hub_of(), Model()
-    model = hub.wrap(here)
-    items = [model.prepare(p) for p in photos()]
-    want = Model().encode(items)
-    with Running(hub, Engine(Model(off=5.0), weights)):
+def test_a_worker_that_differs_is_locked_out_until_a_person_lets_it_back_in(
+        weights, tmp_path, capsys):
+    from mycomap_vision import cli
+    lock, here = tmp_path / "state" / "lock.json", Model()
+    items = [here.prepare(p) for p in photos()]
+    want, bad = Model().encode(items), Model(off=5.0)
+    hub = hub_of(lock_file=lock)
+    with Running(hub, Engine(bad, weights)):
         for _ in range(3):
-            assert (model.encode(items) == want).all()
-    assert here.calls == 3 and hub.state()["refused"] == 1
+            assert (hub.wrap(here).encode(items) == want).all()
+    assert (here.calls, bad.calls) == (3, 1) and hub.state()["locked_out"]
+    good = Model()
+    for later in (hub, hub_of(lock_file=lock)):                    # the worker, then the site,
+        with Running(later, Engine(good, weights)) as run:         # start again
+            run.thread.join(5)
+            assert run.worker.refused
+            assert (later.wrap(here).encode(items) == want).all()
+    assert good.calls == 0
+    assert not homegpu.Hub("n" * 40, lock_file=lock).locked_out()  # a new key is a new decision
+    said = json.loads(lock.read_text())
+    assert said["model"] == "m1" and said["cosine"] < 0.999 and KEY not in lock.read_text()
+    assert cli.main(["gpu-worker", "--file", str(lock)]) == 0 and hub.locked_out()
+    assert cli.main(["gpu-worker", "allow", "--file", str(lock)]) == 0
+    assert "let back in" in capsys.readouterr().out and not hub.locked_out()
+    with Running(hub, Engine(good, weights)):
+        hub.wrap(here).encode(items)
+    assert good.calls == 1
+
+
+def test_a_lock_that_cannot_be_read_or_written_still_locks_out(
+        weights, tmp_path, monkeypatch):
+    (tmp_path / "junk").write_text("not json")
+    assert hub_of(lock_file=tmp_path / "junk").locked_out()
+
+    def full(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(homegpu.os, "replace", full)
+    hub, here = hub_of(lock_file=tmp_path / "lock.json"), Model()
+    with Running(hub, Engine(Model(off=5.0), weights)):
+        hub.wrap(here).encode([here.prepare(p) for p in photos()])
+    assert hub.locked_out()
+
+
+def test_checks_come_at_random_and_as_often_as_asked():
+    import random
+    job = homegpu.Job("1", "m1", "encode", np.zeros((1, 3, 2, 2), np.uint8), session="s")
+    hub = hub_of(check_every=20, draw=random.Random(4).random)
+    at = [i for i in range(20000) if hub.due_a_check(job)]
+    assert at[0] == 0 and 850 < len(at) < 1150
+    gaps = np.diff(at)
+    assert len(set(gaps.tolist())) > 40 and (gaps == 1).any()              # no pattern to learn
+    always = hub_of(check_every=1, draw=random.Random(4).random)
+    assert all(always.due_a_check(job) for _ in range(50))
+    assert homegpu.Hub(KEY)._draw.__self__.__class__.__name__ == "SystemRandom"
 
 
 def test_a_worker_with_other_weights_gets_no_work(weights):

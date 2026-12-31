@@ -791,7 +791,8 @@ def create_app(manifest_path: Path | None = None, embeddings_root: Path | None =
     # Photos read on a trusted computer's GPU when one is connected (homegpu.py). True: as
     # MV_GPU_WORKER_KEY(_FILE) says, off without it.
     if gpu_worker is True:
-        gpu_worker = homegpu.Hub.from_settings(note=note)
+        gpu_worker = homegpu.Hub.from_settings(note=note,
+                                               lock_file=homegpu.lock_path(manifest_path))
     if gpu_worker:
         homegpu_api.add_routes(app, gpu_worker)
     app.state.gpu_worker = gpu_worker or None

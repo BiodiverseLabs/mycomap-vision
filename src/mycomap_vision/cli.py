@@ -8,6 +8,7 @@ import functools
 import json
 import sqlite3
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -511,6 +512,20 @@ def cmd_early_answers(args) -> None:
         store.close()
         if manifest_conn is not None:
             manifest_conn.close()
+
+
+def cmd_gpu_worker(args) -> None:
+    """Whether the GPU worker is locked out (homegpu.py), and letting it back in."""
+    from . import homegpu
+    path = Path(args.file) if args.file else homegpu.lock_path()
+    found = homegpu.read_lock(path)
+    if found is None:
+        print(f"not locked out ({path} is not there)")
+        return
+    print(json.dumps(found, indent=1) if found else f"locked out; {path} can't be read")
+    if args.action == "allow":
+        path.replace(path.with_name(f"{path.stem}.allowed-{int(time.time())}.json"))
+        print("let back in; the record is kept beside it. Its owner starts the worker again.")
 
 
 def cmd_identify_log(args) -> None:
@@ -2808,6 +2823,11 @@ def main(argv: list[str] | None = None) -> int:
                    "version the answer cache does not know (the model served by default then)")
     p.add_argument("--apply", action="store_true", help="backfill: keep the new rows (refused "
                                                         "for a source imported before)")
+    p = sub.add_parser("gpu-worker", help="whether the GPU worker is locked out after a wrong "
+                                          "answer (status), or let it back in (allow)")
+    p.add_argument("action", nargs="?", default="status", choices=["status", "allow"])
+    p.add_argument("--file", help="the lock file (default: in state/ on the box, beside the "
+                                  "manifest elsewhere)")
     p = sub.add_parser("identify-log", help="the append-only log of every answer Vision gave "
                        "or served: rows per path, the first answer per observation (paper), "
                        "or a one-off labelled import of older stores")
@@ -3548,6 +3568,9 @@ def main(argv: list[str] | None = None) -> int:
         return e17review.run_cli(args)
     if args.command == "color-parts":         # reads the data folder; its own store
         return color_parts.run_cli(args)
+    if args.command == "gpu-worker":          # its own state file only: no manifest
+        cmd_gpu_worker(args)
+        return 0
     if args.command == "identify-log":        # its own store only: no manifest
         cmd_identify_log(args)
         return 0

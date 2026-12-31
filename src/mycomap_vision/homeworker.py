@@ -97,7 +97,7 @@ class Worker:
             return False
         if status in (401, 403, 404):
             raise Refused({404: "the site has no GPU worker turned on"}.get(
-                status, "the site refused this key"))
+                status, "the site refused this key, or locked it out after a wrong answer"))
         if status != 200:
             raise ConnectionError(f"HTTP {status}")
         job, arrays = homegpu.unpack(body)

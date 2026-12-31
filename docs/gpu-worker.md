@@ -27,12 +27,25 @@ An identification never waits long for the worker and never fails because of it.
 | no worker connected | computes here at once |
 | no answer in 3 s + 0.7 s a photo, or a wrong-shaped one | computes here, and leaves the worker alone for 60 s |
 | the worker's model file differs (sha256) | gives it no work |
-| its vector differs from the server's own (cosine under 0.999) | uses its own, and gives that worker no more work for that model |
+| its vector differs from the server's own (cosine under 0.999) | uses its own, and locks the worker's key out |
 
-The first answer for each model and kind of pass, and one in `MV_GPU_WORKER_CHECK` after that, is
-computed on both sides; the server's own is used. Between two such checks a worker's answers are
-trusted, so give the key only to someone you would trust with the names on the site. Reference
-vectors (the nightly update) are always computed on the server.
+The first answer for each model and kind of pass, and after that one in `MV_GPU_WORKER_CHECK` on
+average, picked at random, is computed on both sides; the server's own is used. The worker isn't
+told which. Between checks its answers are trusted, so give the key only to someone you would
+trust with the names on the site. Reference vectors (the nightly update) are always computed on
+the server.
+
+### Locked out
+
+A worker that fails a check gets no more work, whatever restarts, until a person decides. Use one
+key per computer: the key is what is locked out.
+
+    mv gpu-worker            # is it locked out, why, and how many of its answers were used since
+                             # a check last passed
+    mv gpu-worker allow      # let it back in, without a restart; its owner starts it again
+
+The answers used before the lockout are the ones with `worker_photos` above 0 since
+`last_check_passed`. Changing the key also lets a worker in, with the new key only.
 
 ## Which answers used it
 
@@ -73,6 +86,7 @@ v2 needs v1 as well: its not-a-fungus check is read from v1's model. The worker 
 asks the server for work and holds the request open. Stop it with Ctrl-C at any time.
 
 `/api/health`, asked with mycomap.org's server key, has a `gpu_worker` block: how many answers came
-from a worker, how many were computed here, checked or failed, and the last error.
+from a worker, how many were computed here, checked or failed, whether it is locked out, and the
+last error.
 
 To turn it off, unset the setting and restart. To shut a worker out, change the key and restart.

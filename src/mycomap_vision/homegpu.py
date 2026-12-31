@@ -22,9 +22,11 @@ connection: the box computes the vector itself, and a failure rests the worker f
 seconds, so one bad connection does not slow every request.
 
 **A worker's vectors are checked, not trusted.** It must hold the same weights file (sha256).
-Its first answer for each model and kind of pass, and one in `check_every` after that, is also
-computed here; the box's own is used for that photo, and a worker that differs (cosine below
-MIN_COSINE) is refused until it reconnects. Reference vectors are never made by a worker
+Its first answer for each model and kind of pass, and after that one in `check_every` picked at
+random, is also computed here; the box's own is used for that photo. The worker is never told
+which. One that differs (cosine below MIN_COSINE) locks its key out: a file in the state folder
+says so, so neither the worker's restart nor the site's lets it back, only a person does
+(`mv gpu-worker allow`, or a new key). Reference vectors are never made by a worker
 (`local`, used by the nightly update).
 
 **Which answers used a worker's vectors is kept**: `worker_photos` in the identification log and
@@ -37,6 +39,8 @@ import hashlib
 import hmac
 import itertools
 import json
+import os
+import secrets
 import struct
 import threading
 import time
@@ -53,7 +57,8 @@ ALIVE_SECONDS = 3.0        # a worker heard from this recently is between two po
 GRACE_SECONDS = 0.25       # ... and is waited for this long
 COOLDOWN = 60.0
 MIN_COSINE = 0.999
-CHECK_EVERY = 200
+CHECK_EVERY = 20            # one answer in this many, on average, at random
+LOCK_FILE = "gpu-worker-locked-out.json"
 MIN_KEY = 32
 MAX_BODY = 4 * 1024 * 1024
 KINDS = {"encode": ("vector",), "encode_with_base": ("vector", "base"), "encode_base": ("base",)}
@@ -112,6 +117,10 @@ def to_input(pixels: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarra
     return (pixels.astype(np.float32) / np.float32(255.0) - mean) / std
 
 
+def _utc() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -134,11 +143,39 @@ class Job:
     error: str | None = None
 
 
+class LockedOut(RuntimeError):
+    """This key's worker failed a check, and nobody has let it back in."""
+
+
+def lock_path(manifest_path: Path | None = None) -> Path:
+    """In state/ on the box (it outlives releases); beside the manifest elsewhere."""
+    if config.RELEASE_ROOT:
+        return config.RELEASE_ROOT / "state" / LOCK_FILE
+    return Path(manifest_path or config.MANIFEST_PATH).parent / LOCK_FILE
+
+
+def key_id(key: str) -> str:
+    """Names a key in the lock file without giving it away."""
+    return hashlib.sha256(b"gpu-worker:" + key.encode()).hexdigest()[:16]
+
+
+def read_lock(path: Path) -> dict | None:
+    """What the lock file says; {} when it is there but can't be read (still locked)."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return found if isinstance(found, dict) else {}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {}
+
+
 class Hub:
     """The jobs waiting for a worker, and what is known about the workers."""
 
     def __init__(self, key: str, *, check_every: int = CHECK_EVERY, note=print,
-                 poll_seconds: float = POLL_SECONDS, clock=time.monotonic):
+                 poll_seconds: float = POLL_SECONDS, clock=time.monotonic,
+                 lock_file: Path | None = None, draw=secrets.SystemRandom().random):
         if len(key) < MIN_KEY:
             raise ValueError(f"the GPU worker key needs {MIN_KEY} characters or more")
         self._key, self.check_every, self.note = key, max(1, check_every), note
@@ -149,7 +186,10 @@ class Hub:
         self._taken: dict[str, Job] = {}
         self._ids = itertools.count(1)
         self._seen: dict[str, tuple[float, dict]] = {}   # session -> (last heard, models)
-        self._refused: set[tuple[str, str]] = set()      # (session, backbone)
+        self.lock_file, self._draw = lock_file, draw
+        self._locked_here = False                        # when the file could not be written
+        self._passed_at: str | None = None               # the last check that passed (UTC)
+        self._used_since = 0                             # worker answers used since then
         self._answers: dict[tuple[str, str, str], int] = {}
         self._rest_until = 0.0
         self.counts = {"answered": 0, "checked": 0, "failed": 0, "here": 0}
@@ -160,14 +200,14 @@ class Hub:
         self.last_error: str | None = None
 
     @classmethod
-    def from_settings(cls, note=print) -> "Hub | None":
+    def from_settings(cls, note=print, lock_file: Path | None = None) -> "Hub | None":
         key, file = config.setting("MV_GPU_WORKER_KEY"), config.setting("MV_GPU_WORKER_KEY_FILE")
         try:
             if not key and file:
                 key = Path(file).read_text(encoding="utf-8").strip()
             if not key:
                 return None
-            return cls(key, note=note,
+            return cls(key, note=note, lock_file=lock_file or lock_path(),
                        check_every=int(config.setting("MV_GPU_WORKER_CHECK") or CHECK_EVERY))
         except (OSError, ValueError) as e:               # the site still starts, on its own CPU
             note(f"[gpu-worker] off: {type(e).__name__}: {e}")
@@ -176,10 +216,35 @@ class Hub:
     def allowed(self, authorization: str) -> bool:
         return hmac.compare_digest(authorization.encode(), f"Bearer {self._key}".encode())
 
+    def locked_out(self) -> bool:
+        """Read from the file each time, so removing it lets the worker back in at once. A file
+        that can't be read, or names no key, locks every key out."""
+        if self._locked_here:
+            return True
+        found = read_lock(self.lock_file) if self.lock_file else None
+        return found is not None and found.get("key", key_id(self._key)) == key_id(self._key)
+
+    def _lock_out(self, job: Job, cosine: float) -> None:
+        about = {"key": key_id(self._key), "at": _utc(), "model": job.backbone, "pass": job.kind,
+                 "cosine": round(cosine, 6), "last_check_passed": self._passed_at,
+                 "answers_used_since": self._used_since}
+        try:
+            if self.lock_file is None:
+                raise OSError("no lock file")
+            self.lock_file.parent.mkdir(parents=True, exist_ok=True)
+            part = self.lock_file.with_suffix(".part")
+            part.write_text(json.dumps(about, indent=1), encoding="utf-8")
+            os.replace(part, self.lock_file)
+        except OSError as e:
+            self._locked_here = True
+            self.note(f"[gpu-worker] lock file not written ({e}): locked out until a restart")
+
     # --- a worker's calls ---
 
     def next_job(self, session: str, models: dict[str, str]) -> Job | None:
         """Wait for a job this worker can do. None: nothing came, ask again."""
+        if self.locked_out():
+            raise LockedOut("this key is locked out")
         with self._cond:
             if len(self._waiting) >= MAX_POLLS:
                 raise OverflowError("too many workers are waiting")
@@ -191,7 +256,7 @@ class Hub:
             try:
                 while True:
                     for job in self._todo:
-                        if self._can(session, models, job.backbone):
+                        if job.backbone in models:
                             self._todo.remove(job)
                             job.session = session
                             self._taken[job.id] = job
@@ -220,18 +285,14 @@ class Hub:
         self._seen[session] = (now, models)
         for old in [s for s, (at, _) in self._seen.items() if now - at > 3600]:
             del self._seen[old]
-            self._refused = {r for r in self._refused if r[0] != old}
             self._answers = {k: n for k, n in self._answers.items() if k[0] != old}
-
-    def _can(self, session: str, models: dict, backbone: str) -> bool:
-        return backbone in models and (session, backbone) not in self._refused
 
     # --- the box's calls ---
 
     def _ready(self, backbone: str, weights: str) -> bool:
         """Whether a worker with these weights is waiting now, or was a moment ago."""
         def fits(session, models):
-            return models.get(backbone) == weights and self._can(session, models, backbone)
+            return models.get(backbone) == weights
         if any(fits(*w) for w in self._waiting):
             return True
         now = self.clock()
@@ -243,7 +304,8 @@ class Hub:
             dim: int) -> tuple[Job, dict] | None:
         """A worker's vectors for these pixels, or None: compute them here."""
         with self._cond:
-            if self.clock() < self._rest_until or not self._ready(backbone, weights):
+            if (self.clock() < self._rest_until or self.locked_out()
+                    or not self._ready(backbone, weights)):
                 self.counts["here"] += 1
                 return None
             job = Job(f"{next(self._ids)}", backbone, kind, pixels)
@@ -284,10 +346,10 @@ class Hub:
         with self._cond:
             n = self._answers[key] = self._answers.get(key, 0) + 1
             self.counts["answered"] += 1
-        return (n - 1) % self.check_every == 0
+            return n == 1 or self._draw() * self.check_every < 1.0
 
     def checked(self, job: Job, here: dict[str, np.ndarray]) -> bool:
-        """Compare a worker's vectors with the box's own; a worker that differs is refused."""
+        """Compare a worker's vectors with the box's own; one that differs is locked out."""
         worst = 1.0
         for name in KINDS[job.kind]:
             a, b = job.arrays[name].astype(np.float64), np.asarray(here[name], np.float64)
@@ -296,11 +358,16 @@ class Hub:
         ok = worst >= MIN_COSINE
         with self._cond:
             self.counts["checked"] += 1
-            if not ok:
-                self._refused.add((job.session, job.backbone))
+            if ok:
+                self._passed_at, self._used_since = _utc(), 0
+            else:
+                self._lock_out(job, worst)
+                self._answers.clear()                    # let back in, it is checked at once
                 self.last_error = f"{job.backbone}: cosine {worst:.4f} with the box's own vector"
         if not ok:
-            self.note(f"[gpu-worker] refused: {self.last_error}")
+            self.note(f"[gpu-worker] LOCKED OUT until someone runs mv gpu-worker allow: "
+                      f"{self.last_error}; {self._used_since} of its answers were used since a "
+                      "check last passed")
         return ok
 
     def took_here(self, backbone: str, kind: str, photos: int, seconds: float) -> None:
@@ -319,7 +386,7 @@ class Hub:
         with self._cond:
             now = self.clock()
             return {"waiting": len(self._waiting), **self.counts,
-                    "resting": now < self._rest_until, "refused": len(self._refused),
+                    "resting": now < self._rest_until, "locked_out": self.locked_out(),
                     "last_heard_seconds": (round(now - max(at for at, _ in self._seen.values()))
                                            if self._seen else None),
                     "last_error": self.last_error}
@@ -386,6 +453,7 @@ class WorkerFirst:
                 self._hub.checked(job, dict(zip(names, here if len(names) > 1 else (here,))))
             return here                                  # the box's own, whatever the check says
         self._hub.used += 1
+        self._hub._used_since += 1
         self._hub.displaced += len(items) * self._hub._box_seconds.get((self.inner.name, kind), 0.0)
         out = tuple(arrays[n] for n in KINDS[kind])
         return out if len(out) > 1 else out[0]
